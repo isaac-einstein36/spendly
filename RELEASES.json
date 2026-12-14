@@ -1,7 +1,13 @@
 [
+  {
+  "version": "2.6.0",
+  "date": "2026-12-14,
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Bug fixes for automatic text-based charge logging"
+  ]
+},   
 {
-  
-  
   "version": "2.5.0",
   "date": "2026-12-09",
   "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
