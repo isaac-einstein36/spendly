@@ -31,7 +31,7 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
 @media(max-width:760px){#menu{display:block}nav{position:fixed;left:0;top:55px;z-index:6;background:var(--bg);transform:translateX(-100%);transition:transform .2s;width:80%;box-shadow:2px 0 12px rgba(0,0,0,.2)}nav.open{transform:none}}
 </style></head><body>
 <header><button id="menu" aria-label="Menu">☰</button><b>💸 Spendly Help</b><span class="sp"></span><a class="btn" href="index.html">Open Spendly</a></header>
-<div class="wrap"><nav id="nav"><input id="q" type="search" placeholder="Search help…"><a href="#sync" data-id="sync"><span>🔄</span>Sync iPhone & Mac</a><a href="#autolog" data-id="autolog"><span>💬</span>Pending charges: auto-log texts</a><a href="#statement" data-id="statement"><span>📄</span>Reconcile a card statement</a><a href="#tips" data-id="tips"><span>✨</span>Everyday tips</a><a href="#accounts" data-id="accounts"><span>👤</span>Account & password</a><a href="#rollover" data-id="rollover"><span>🔁</span>Budget rollover</a><a href="#plans" data-id="plans"><span>📋</span>Budget plans & payment methods</a><a href="#data" data-id="data"><span>💾</span>Import, export & repair</a><a href="#trouble" data-id="trouble"><span>🛟</span>Troubleshooting</a></nav>
+<div class="wrap"><nav id="nav"><input id="q" type="search" placeholder="Search help…"><a href="#sync" data-id="sync"><span>🔄</span>Sync iPhone & Mac</a><a href="#direct" data-id="direct"><span>💬</span>Auto-log bank & Venmo texts</a><a href="#autolog" data-id="autolog"><span>☁️</span>Auto-log with Cloudflare (advanced)</a><a href="#statement" data-id="statement"><span>📄</span>Reconcile a card statement</a><a href="#tips" data-id="tips"><span>✨</span>Everyday tips</a><a href="#accounts" data-id="accounts"><span>👤</span>Account & password</a><a href="#rollover" data-id="rollover"><span>🔁</span>Budget rollover</a><a href="#plans" data-id="plans"><span>📋</span>Budget plans & payment methods</a><a href="#data" data-id="data"><span>💾</span>Import, export & repair</a><a href="#trouble" data-id="trouble"><span>🛟</span>Troubleshooting</a></nav>
 <main><p style="color:var(--t2);margin-top:4px">Keep this page open next to Spendly and follow along. Tap any screenshot to enlarge it.</p><section id="sync"><div class="sec-h"><span>🔄</span><div><h2>Sync iPhone & Mac</h2><p>About 5 minutes, one time</p></div></div>
  <article class="step" id="sync-1"><div class="num">1</div><div class="sb"><h3>What this does</h3><div class="body">Spendly keeps your data in your own <strong>private cloud account</strong>. Any device you sign in on shows the same budget. Nobody else can see it.<br><br>All you need is an email address you can check.</div>
   
@@ -41,7 +41,28 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
   
   <div class="hint">In Spendly: <strong>Open Account</strong></div></div></article><article class="step" id="sync-4"><div class="num">4</div><div class="sb"><h3>Add your second device</h3><div class="body">On the other device, open Spendly and <strong>Sign In</strong> with the same email and password. Both devices merge their data.<br><br><strong>Tip:</strong> On iPhone, open Spendly in Safari → Share → <strong>Add to Home Screen</strong>. On Mac Safari, File → <strong>Add to Dock</strong>.</div>
   
-  </div></article></section><section id="autolog"><div class="sec-h"><span>💬</span><div><h2>Pending charges: auto-log texts</h2><p>About 20 minutes, one time · with screenshots</p></div></div>
+  </div></article></section><section id="direct"><div class="sec-h"><span>💬</span><div><h2>Auto-log bank & Venmo texts</h2><p>About 10 minutes · no extra accounts needed</p></div></div>
+ <article class="step" id="direct-1"><div class="num">1</div><div class="sb"><h3>How it works</h3><div class="body">When your bank (or Venmo) texts you about a charge, a Shortcut on your iPhone sends the text <strong>straight to your private Spendly inbox</strong>. Nothing else to sign up for. You approve each charge with one tap in <strong>Pending Charges</strong>.<br><br>You’ll need: ✅ to be signed in to Spendly, and the Shortcuts app on your iPhone.</div>
+  
+  </div></article><article class="step" id="direct-2"><div class="num">2</div><div class="sb"><h3>Publish the new database rules</h3><div class="body">Firebase needs to know your inbox is allowed to receive texts. One time only:<br>1. Tap <strong>Copy rules</strong>, then <strong>Open Firebase rules</strong>.<br>2. In the editor, click at the end of the last <code>match</code> block (just above the final two <code>}</code> lines) and paste.<br>3. Click <strong>Publish</strong>.</div>
+  
+  <button class="copy" data-copy="rules">Copy rules</button><a class="btn" href="https://console.firebase.google.com/project/spendly-sync/firestore/rules" target="_blank" rel="noopener">Open Firebase rules</a></div></article><article class="step" id="direct-3"><div class="num">3</div><div class="sb"><h3>Create your inbox address</h3><div class="body">Tap <strong>Create my inbox</strong>, then <strong>Copy address</strong>. The address contains a long random code that works like a password, so keep it private. (Using a Mac? Send it to yourself in Notes to get it onto your iPhone.)</div>
+  
+  <div class="hint">In Spendly: <strong>Create my inbox</strong></div><div class="hint">In Spendly: <strong>Copy address</strong></div></div></article><article class="step" id="direct-4"><div class="num">4</div><div class="sb"><h3>Shortcut 1 of 3: New automation</h3><div class="body">On your iPhone open <strong>Shortcuts → Automation → +</strong> and choose <strong>Message</strong>.<br>1. Leave Sender as <strong>Any Sender</strong>.<br>2. Tap <strong>Message Contains</strong> and type a word in every charge text, like your bank’s name.<br>3. Pick <strong>Run Immediately</strong>, tap <strong>Next</strong>, then <strong>Create New Shortcut</strong>.</div>
+  
+  </div></article><article class="step" id="direct-5"><div class="num">5</div><div class="sb"><h3>Shortcut 2 of 3: Send the text</h3><div class="body">Search for <strong>Get Contents of URL</strong> and add it. Tap its <strong>›</strong>, then:<br>1. <strong>URL:</strong> paste your inbox address.<br>2. <strong>Method:</strong> POST.<br>3. <strong>Request Body:</strong> JSON. Tap <strong>Add new field</strong>, choose <strong>Dictionary</strong>, name it <code>fields</code>.<br>4. Tap <code>fields</code> to open it. Add a field: <strong>Dictionary</strong>, named <code>text</code>.<br>5. Tap <code>text</code> to open it. Add a field: <strong>Text</strong>, named <code>stringValue</code>. For its value choose the variable <strong>Shortcut Input</strong>.</div>
+  
+  </div></article><article class="step" id="direct-6"><div class="num">6</div><div class="sb"><h3>Shortcut 3 of 3: Add the date</h3><div class="body">Go back into <code>fields</code>. Add another <strong>Dictionary</strong> named <code>date</code>. Inside it add a <strong>Text</strong> field named <code>stringValue</code> and choose the variable <strong>Current Date</strong>. Tap the blue ✓ to save.<br><br>The finished body looks like: fields → text → stringValue = Shortcut Input, and fields → date → stringValue = Current Date.</div>
+  
+  </div></article><article class="step" id="direct-7"><div class="num">7</div><div class="sb"><h3>Test it</h3><div class="body">Tap <strong>Copy test command</strong>, paste it into Terminal on your Mac and run it. A reply containing <code>"name"</code> means it worked. Then open <strong>Pending Charges</strong>. The test charge appears.<br><br><strong>PERMISSION_DENIED</strong> = the rules in step 2 aren’t published, or the address is wrong.<br><strong>INVALID_ARGUMENT</strong> = the Shortcut’s body isn’t shaped as in steps 5–6.</div>
+  
+  <div class="hint">In Spendly: <strong>Copy test command</strong></div><div class="hint">In Spendly: <strong>Open Pending Charges</strong></div></div></article><article class="step" id="direct-8"><div class="num">8</div><div class="sb"><h3>Teach Spendly your texts</h3><div class="body">Spendly reads each text itself, so any bank works. Open <strong>Text &amp; Statement Formats</strong>, paste one of your charge texts, and check the amount and store are right. If not, type them as they appear and tap <strong>Learn this format</strong>.</div>
+  
+  <div class="hint">In Spendly: <strong>Open Text Formats</strong></div></div></article><article class="step" id="direct-9"><div class="num">9</div><div class="sb"><h3>Add Venmo (optional)</h3><div class="body">Make a second automation exactly the same way, with <strong>Message Contains = Venmo</strong> (or set Sender to Venmo’s number). Use the same address. Turn on text notifications for payments in the Venmo app first.</div>
+  
+  </div></article><article class="step" id="direct-10"><div class="num">10</div><div class="sb"><h3>If the address leaks</h3><div class="body">Anyone with your address could add fake pending charges (they can’t read anything, and you approve each one). To replace it, tap below, then paste the new address into the Shortcut.</div>
+  
+  <div class="hint">In Spendly: <strong>Make a new address</strong></div></div></article></section><section id="autolog"><div class="sec-h"><span>☁️</span><div><h2>Auto-log with Cloudflare (advanced)</h2><p>Optional · only if the simple way doesn’t suit you</p></div></div>
  <article class="step" id="autolog-1"><div class="num">1</div><div class="sb"><h3>How it works</h3><div class="body">When your bank (or Venmo) texts you about a charge, your iPhone passes the text to a small free service. That service drops it into your <strong>Pending Charges</strong> inbox. You approve new charges with one tap.<br><br>You’ll need: ✅ Sync connected (guide above), a free <strong>Cloudflare</strong> account, and your iPhone. Tap any screenshot to enlarge it.</div>
   
   </div></article><article class="step" id="autolog-2"><div class="num">2</div><div class="sb"><h3>Turn on the inbox</h3><div class="body">This creates a private inbox for pending charges in your cloud account.</div>
@@ -116,8 +137,23 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
   <ul><li><strong>“Access denied” when syncing:</strong> your email isn’t verified yet, or the Firestore rules are missing the <code>spendly_pending</code> rule.</li>
   <li><strong>Devices show different data:</strong> both must be signed in with the same email. Use Account → Sync Now.</li>
   <li><strong>Shortcut says 400:</strong> the request didn’t contain the notification text. The reply now says exactly why (empty, forbidden, auth error).</li>
+  <li><strong>“Missing or insufficient permissions” when syncing:</strong> sign out and back in once (this refreshes your verified-email proof). If it persists, publish your Firestore rules: they must include the spendly_sync match and, for the simple text logging, the two blocks from the auto-log guide.</li>
   <li><strong>Stuck on Loading at sign-in:</strong> the device is offline and has no saved session.</li></ul></div></section></main></div>
 <div id="zoom"><img alt=""></div>
+<script type="text/plain" id="rules-src">    // Text auto-logging straight from the iPhone Shortcut (no Cloudflare). Anyone can ADD to an inbox only if they know its secret box id.
+    match /spendly_boxes/{box} {
+      allow create: if verified() &amp;&amp; request.resource.data.ownerUid == request.auth.uid &amp;&amp; box.size() >= 24;
+      allow read, delete: if verified() &amp;&amp; resource.data.ownerUid == request.auth.uid;
+      allow update: if false;
+    }
+    match /spendly_inbox/{box}/items/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['text', 'date'])
+        &amp;&amp; request.resource.data.text is string &amp;&amp; request.resource.data.text.size() > 0 &amp;&amp; request.resource.data.text.size() &lt;= 2000
+        &amp;&amp; (!('date' in request.resource.data) || (request.resource.data.date is string &amp;&amp; request.resource.data.date.size() &lt;= 60))
+        &amp;&amp; exists(/databases/$(database)/documents/spendly_boxes/$(box));
+      allow read, delete: if verified() &amp;&amp; get(/databases/$(database)/documents/spendly_boxes/$(box)).data.ownerUid == request.auth.uid;
+    }
+</script>
 <script type="text/plain" id="worker-src">// Cloudflare Worker v4: receives a charge text from an iPhone Shortcut and saves it
 // into your Spendly pending inbox in Firebase. Spendly reads the text itself, so any bank works.
 // Secrets: FIREBASE_REFRESH_TOKEN, SPENDLY_UID, SPENDLY_KEY
@@ -172,7 +208,7 @@ $('#menu').onclick=()=>nav.classList.toggle('open');
 nav.addEventListener('click',e=>{if(e.target.closest('a'))nav.classList.remove('open')});
 $('#zoom').onclick=()=>$('#zoom').style.display='none';
 document.addEventListener('click',e=>{const i=e.target.closest('.imgs img');if(i){$('#zoom img').src=i.src;$('#zoom').style.display='flex'}
- const c=e.target.closest('[data-copy]');if(c){const el=document.getElementById('worker-src');const tx=new DOMParser().parseFromString(el.textContent,'text/html').documentElement.textContent;navigator.clipboard.writeText(tx).then(()=>{c.textContent='Copied ✓'})}});
+ const c=e.target.closest('[data-copy]');if(c){const el=document.getElementById(c.dataset.copy==='rules'?'rules-src':'worker-src');const tx=new DOMParser().parseFromString(el.textContent,'text/html').documentElement.textContent;navigator.clipboard.writeText(tx).then(()=>{c.textContent='Copied ✓'})}});
 const secs=[...document.querySelectorAll('main section')],links=[...nav.querySelectorAll('a')];
 new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)links.forEach(a=>a.classList.toggle('on',a.dataset.id===e.target.id))}),{rootMargin:'-20% 0px -70% 0px'}).observe&&secs.forEach(s=>new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)links.forEach(a=>a.classList.toggle('on',a.dataset.id===s.id))}),{rootMargin:'-20% 0px -70% 0px'}).observe(s));
 $('#q').oninput=e=>{const q=e.target.value.toLowerCase();secs.forEach(s=>{const hit=!q||s.textContent.toLowerCase().includes(q);s.style.display=hit?'':'none';nav.querySelector('[data-id="'+s.id+'"]').style.display=hit?'':'none'})};
