@@ -846,41 +846,52 @@ input,select,textarea{font-family:inherit}
 
 <!-- Update banner (injected by JS when update available) -->
 <div id="update-banner" style="display:none;"></div>
-<script type="text/plain" id="worker-src">// Cloudflare Worker v3: receives a charge text from an iPhone Shortcut and saves it
+<script type="text/plain" id="worker-src">// Cloudflare Worker v4: receives a charge text from an iPhone Shortcut and saves it
 // into your Spendly pending inbox in Firebase. Spendly reads the text itself, so any bank works.
 // Secrets: FIREBASE_REFRESH_TOKEN, SPENDLY_UID, SPENDLY_KEY
-const API_KEY = 'AIzaSyBs45pUjlY76vBRN26W3r54Z6tn1m6X5SU', PROJECT = 'spendly-sync';
+// Open this worker's address in Safari: it should say "Spendly worker v4 ok".
+const API_KEY = 'AIzaSyBs45pUjlY76vBRN26W3r54Z6tn1m6X5SU', PROJECT = 'spendly-sync', VERSION = 'v4';
+const s = v => ({ stringValue: String(v) });
 export default {
   async fetch(req, env) {
-    if (req.method !== 'POST') return new Response('ok');
-    if (req.headers.get('x-spendly-key') !== env.SPENDLY_KEY) return new Response('forbidden: wrong x-spendly-key', { status: 403 });
+    const url = new URL(req.url);
+    if (req.method !== 'POST') return new Response('Spendly worker ' + VERSION + ' ok');
     // Accept JSON, form data or plain text (Shortcuts can send any of them, and bank text can break hand-built JSON)
     const raw = await req.text();
-    let text = '', date = '';
-    try { const j = JSON.parse(raw); text = j.text ?? j.body ?? j.message ?? ''; date = j.date ?? ''; if (typeof j === 'string') text = j; }
+    let text = '', date = '', bodyKey = '';
+    try { const j = JSON.parse(raw); if (typeof j === 'string') text = j; else { text = j.text ?? j.body ?? j.message ?? ''; date = j.date ?? ''; bodyKey = j.key ?? ''; } }
     catch {
       const f = new URLSearchParams(raw);
-      if (f.get('text') || f.get('body') || f.get('message')) { text = f.get('text') || f.get('body') || f.get('message'); date = f.get('date') || ''; }
+      if (f.get('text') || f.get('body') || f.get('message')) { text = f.get('text') || f.get('body') || f.get('message'); date = f.get('date') || ''; bodyKey = f.get('key') || ''; }
       else { const m = raw.match(/"text"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"date"|\}\s*$)/); text = m ? m[1].replace(/\\n/g, '\n') : raw; const d = raw.match(/"date"\s*:\s*"([^"]*)"/); date = d ? d[1] : ''; }
     }
     if (Array.isArray(text)) text = text.join('\n');
+    if (text && typeof text === 'object') text = JSON.stringify(text);
     text = String(text ?? '').trim();
-    if (!text) return new Response('empty: no text found in request (got ' + raw.length + ' chars)', { status: 400 });
-    const dt = new Date(date); date = isNaN(dt) ? new Date().toISOString().slice(0, 10) : dt.toISOString().slice(0, 10);
+    // The key can come from the x-spendly-key header, a ?k= address parameter, or a "key" field. Stray spaces and line breaks are ignored.
+    const clean = x => String(x || '').replace(/\s+/g, ''), key = clean(req.headers.get('x-spendly-key') || url.searchParams.get('k') || bodyKey), want = clean(env.SPENDLY_KEY);
+    if (!want || key !== want) return new Response('forbidden: ' + (key ? 'the key does not match SPENDLY_KEY in Cloudflare' : 'no key received (header x-spendly-key, or ?k= in the address)'), { status: 403 });
     const t = await fetch(`https://securetoken.googleapis.com/v1/token?key=${API_KEY}`, {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(env.FIREBASE_REFRESH_TOKEN),
     });
-    if (!t.ok) return new Response('auth error: FIREBASE_REFRESH_TOKEN rejected (' + t.status + ')', { status: 502 });
+    if (!t.ok) return new Response('auth error: FIREBASE_REFRESH_TOKEN rejected (' + t.status + '). Copy it again from Spendly (it expires if you change your password).', { status: 502 });
     const { id_token } = await t.json();
-    const id = crypto.randomUUID(), s = v => ({ stringValue: String(v) });
-    const item = { id: s(id), text: s(text), date: s(date || new Date().toISOString().slice(0, 10)), received: { integerValue: String(Date.now()) } };
-    const url = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/spendly_pending/${env.SPENDLY_UID}?updateMask.fieldPaths=items.%60${id}%60`;
-    const r = await fetch(url, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${id_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fields: { items: { mapValue: { fields: { [id]: { mapValue: { fields: item } } } } } } }),
+    const dt = new Date(date); date = isNaN(dt) ? new Date().toISOString().slice(0, 10) : dt.toISOString().slice(0, 10);
+    const id = crypto.randomUUID();
+    const note = text ? 'saved' : 'no text found in the request';
+    // "debug" is shown at the top of Pending Charges so you can see what your phone actually sent
+    const debug = { mapValue: { fields: { at: { integerValue: String(Date.now()) }, ct: s(req.headers.get('content-type') || ''), len: { integerValue: String(raw.length) }, preview: s(raw.slice(0, 80)), ok: { booleanValue: !!text }, note: s(note) } } };
+    const fields = { debug }, mask = ['debug'];
+    if (text) {
+      mask.push('items.`' + id + '`');
+      fields.items = { mapValue: { fields: { [id]: { mapValue: { fields: { id: s(id), text: s(text), date: s(date), received: { integerValue: String(Date.now()) } } } } } } };
+    }
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/spendly_pending/${env.SPENDLY_UID}?` + mask.map(m => 'updateMask.fieldPaths=' + encodeURIComponent(m)).join('&'), {
+      method: 'PATCH', headers: { Authorization: `Bearer ${id_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ fields }),
     });
-    return new Response(r.ok ? 'saved' : 'save error ' + r.status + ': ' + (await r.text()).slice(0, 200), { status: r.ok ? 200 : 502 });
+    if (!r.ok) return new Response('save error ' + r.status + ': ' + (await r.text()).slice(0, 300), { status: 502 });
+    return text ? new Response('saved') : new Response('empty: ' + note + ' (got ' + raw.length + ' characters, content-type "' + (req.headers.get('content-type') || 'none') + '"). In the Shortcut, the JSON field named text must contain the Shortcut Input.', { status: 400 });
   },
 };
 </script>
@@ -895,7 +906,7 @@ export default {
 // ============================================================
 
 // ── Version ──────────────────────────────────────────────────
-const CURRENT_VERSION = '2.5.0';
+const CURRENT_VERSION = '2.6.0';
 // Where the in-app feedback form sends email. Put your address between the quotes.
 const FEEDBACK_EMAIL = '';
 
@@ -1271,6 +1282,7 @@ const Pending = {
     if (!this.gid()) return 0;
     const s = await Cloud._ref(PENDING_COL).get();
     const items = (s.exists && s.data().items) || {};
+    if (s.exists && s.data().debug) DB.set('pendingDebug', s.data().debug);
     const done = DB.get('pendingDone', {}), list = DB.get('pending', []);
     const have = new Set(list.map(x => x.id)); let n = 0; const stale = [];
     for (const o of Object.values(items)) {
@@ -1663,6 +1675,7 @@ const App = {
         { t:'Teach Spendly your texts', b:`Spendly reads each charge text itself, so any bank works. Open <strong>Text &amp; Statement Formats</strong>, paste one of your charge texts, and check it reads the right amount and store. If not, type the amount and store name exactly as they appear and tap <strong>Learn this format</strong>.<br><br>Texts it can’t read still arrive in Pending Charges. Tap <strong>Teach Spendly</strong> on one to fix the format.`, acts:[A('Open Formats','formats')] },
         { t:'Add Venmo (optional)', b:`Venmo uses the same service and key, so there’s nothing new to set up in Cloudflare.<br><br><strong>1.</strong> In the Venmo app, turn on <strong>text message</strong> notifications for payments. Venmo doesn’t send texts unless you do.<br><strong>2.</strong> In Shortcuts, make a second automation the same way (Shortcut steps 1 to 6 above). The only change: <strong>Message Contains</strong> = <code>Venmo</code>. If your Venmo texts don’t contain that word, set <strong>Sender</strong> to Venmo’s number instead (<code>86753</code>; open a Venmo text to confirm).<br><br>Payments you make show up in Pending Charges with <strong>Venmo</strong> as the payment method. Texts about money you <em>received</em> or payment requests are skipped.<br><br><strong>Heads up:</strong> I couldn’t confirm Venmo’s exact text wording. After your first Venmo text, paste it into <strong>Text &amp; Statement Formats</strong>. If it isn’t recognized, type the amount and name and tap <strong>Learn this format</strong>.`, acts:[A('Open Formats','formats')] },
         { t:'Try it', b:'After your next card charge, open <strong>Pending Charges</strong>. The charge appears with the payee and category filled in if Spendly recognizes the store. Tap ✓ to approve.<br><br>If nothing appears, check that your Shortcut ran and that the three secrets match.', acts:[A('Open Pending Charges','gopending')] },
+        { t:'Still failing? Find out why', b:`1. On your iPhone, open your <strong>.workers.dev address</strong> in Safari. It should say <strong>Spendly worker v4 ok</strong>. If it says anything else, paste the latest service code into Cloudflare again and tap <strong>Deploy</strong>.<br>2. In the Shortcut, add a <strong>Show Result</strong> action after Get Contents of URL, then run it by hand. The words it shows say what’s wrong: <strong>forbidden</strong> (key), <strong>empty</strong> (the <em>text</em> field has nothing in it), <strong>auth error</strong> (copy FIREBASE_REFRESH_TOKEN again), <strong>save error</strong> (account ID or database rule).<br>3. Open <strong>Pending Charges</strong>. The “Last request from your phone” line shows what the worker actually received.<br>4. If the header is the problem, delete it and end the address with <strong>?k=</strong> and your key instead, e.g. <code>https://yourname.workers.dev/?k=YOURKEY</code>.<br>5. Meanwhile, nothing is lost: tap <strong>＋ Paste a charge text manually</strong> in Pending Charges and paste the bank’s text.` },
         { t:'If it doesn’t work', b:`<strong>“forbidden”:</strong> the key in Cloudflare doesn’t match the one in the Shortcut. Your key now syncs between your devices, so tap <strong>Copy SPENDLY_KEY value</strong> on any of them, paste it into both Cloudflare (<code>SPENDLY_KEY</code> → Edit → <strong>Deploy</strong>) and the Shortcut’s <code>x-spendly-key</code> header. Tip: copy on your iPhone and paste on your Mac with Universal Clipboard, or send it to yourself in Notes.<br><br><strong>Phone says error -1009 (not connected):</strong> the Shortcut couldn’t get online.<br>1. Settings → Cellular → scroll to <strong>Shortcuts</strong> → on<br>2. Turn off Low Data Mode and Low Power Mode<br>3. Turn off any VPN<br>4. Add a <strong>Wait 3 seconds</strong> action at the very top of the Shortcut<br><br><strong>No banner at all:</strong> check Messages → Filters isn’t hiding the sender, and that Message Contains is exactly the word you chose.<br><br><strong>Banner OK but nothing in Pending:</strong> SPENDLY_UID in Cloudflare must match the account ID shown in Pending Charges.` },
       ]},
     { id:'statement', icon:'📄', title:'Reconcile a card statement', sub:'2 minutes, any time',
@@ -1821,6 +1834,9 @@ const App = {
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><div style="font-size:16px;font-weight:700;">Pending Charges (${list.length})</div>
       <div style="display:flex;gap:8px;"><button id="pn-all" class="update-btn-later" style="font-size:13px;padding:5px 12px;">Approve all categorized</button><button id="pn-help" style="border:none;background:var(--bg);width:28px;height:28px;border-radius:50%;">?</button><button id="pn-close" style="border:none;background:var(--bg);width:28px;height:28px;border-radius:50%;">✕</button></div></div>
       ${!Cloud.creds() ? '<div style="font-size:13px;color:var(--t2);margin-bottom:10px;">Sign in to Cloud Sync first (Settings → Account).</div>' : !Pending.gid() ? '<button class="btn-p" id="pn-setup" style="margin-bottom:8px;">Turn on text auto-logging</button><button class="btn-p" id="pn-walk" style="margin-bottom:10px;background:var(--bg);color:var(--blue);border:1px solid var(--border2);">🧭 Walk me through setup</button>' : `<div style="font-size:12px;color:var(--t2);margin-bottom:10px;">Account ID for setup: <code>${Pending.gid()}</code> <button id="pn-copy" style="border:none;background:none;color:var(--blue);font-weight:600;">Copy</button></div>`}
+      ${(() => { const d = DB.get('pendingDebug', null); if (!d || !Pending.gid()) return ''; const w = new Date(+d.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+        return `<div style="font-size:12px;color:${d.ok?'var(--t3)':'var(--red)'};margin-bottom:8px;line-height:1.4;">Last request from your phone: ${w} · ${d.ok ? 'received ✓' : 'no text in it (' + (d.len||0) + ' characters, ' + (d.ct||'no content type').replace(/</g,'&lt;') + ')'}</div>`; })()}
+      <button id="pn-paste" style="border:none;background:none;color:var(--blue);font-weight:600;font-size:13px;padding:0;margin-bottom:10px;">＋ Paste a charge text manually</button>
       ${this._reconcileLine()}
       ${rows || '<div style="text-align:center;color:var(--t2);padding:24px;">Nothing pending 🎉</div>'}</div>`;
     document.body.appendChild(ov);
@@ -1864,6 +1880,12 @@ const App = {
     ov.querySelector('#pn-help').onclick = () => { ov.remove(); this._openGuide('autolog'); };
     const pw = ov.querySelector('#pn-walk'); if (pw) pw.onclick = () => { ov.remove(); this._openGuide('autolog'); };
     ov.addEventListener('click', e => { if (e.target===ov) ov.remove(); });
+    ov.querySelector('#pn-paste').onclick = () => this._acctForm('Add a charge text', 'Paste the text message from your bank or Venmo. Spendly reads the amount and store the same way as an automatic one.',
+      [['t','text','Paste the charge text','','off']], async f => {
+        if (!f.t) throw new Error('Paste the text first.');
+        const list2 = DB.get('pending', []), q = this._parseText(f.t), id = crypto.randomUUID();
+        list2.push({ id, text:f.t, date:new Date().toISOString().slice(0,10), received:Date.now(), src:'text', ...(q ? { amount:q.amount, raw:q.raw } : { amount:null, raw:f.t, unparsed:true }) });
+        DB.set('pending', list2); this._updatePendingUI(); ov.remove(); setTimeout(() => this._openPending(), 100); return 'Added to pending ✓'; });
     const su = ov.querySelector('#pn-setup');
     if (su) su.onclick = async () => { try { await Pending.setup(); ov.remove(); this._openPending(); } catch(e) { this.toast(Cloud.friendly(e), 'error'); } };
     const cp = ov.querySelector('#pn-copy');
@@ -2586,17 +2608,11 @@ const App = {
     const monthSpend = monthlySums[month]||0;
 
     // If rollover is on, effective monthly budget = sum of (base + surplus) per cat
-    const rolloverOn = DB.get('rolloverEnabled', false);
+    const rolloverOn = DB.get('rolloverEnabled', false), rStart = this._rolloverStart(this.s.dashYear);
     const effectiveMonthlyBudget = rolloverOn
       ? catAnalytics.reduce((sum, cat) => {
           if (!cat.monthlyBudget) return sum;
-          let carry = 0;
-          for (let m = 1; m < month; m++) {
-            const spent   = cat.monthlyData[m] || 0;
-            const surplus = (cat.monthlyBudget + carry) - spent;
-            carry = surplus > 0 ? surplus : 0;
-          }
-          return sum + cat.monthlyBudget + carry;
+          return sum + cat.monthlyBudget + this._rolloverCarry(cat, month, rStart);
         }, 0)
       : totalMonthlyBudget;
 
@@ -2730,19 +2746,8 @@ const App = {
       // Compute rollover surplus live from catAnalytics data — always accurate
       // For each category, walk months 1..month-1 accumulating surplus, result is
       // the carry into the selected month
-      const getLiveRollover = (cat) => {
-        if (!rolloverOn || !cat.monthlyBudget) return 0;
-        let carry = 0;
-        const viewYear = this.s.dashYear;
-        const now = new Date();
-        // Walk from January (or tracking start) up to the month before the selected one
-        for (let m = 1; m < month; m++) {
-          const spent   = cat.monthlyData[m] || 0;
-          const surplus = (cat.monthlyBudget + carry) - spent;
-          carry = surplus > 0 ? surplus : 0;
-        }
-        return carry;
-      };
+      const rStart2 = this._rolloverStart(this.s.dashYear);
+      const getLiveRollover = (cat) => (!rolloverOn || !cat.monthlyBudget) ? 0 : this._rolloverCarry(cat, month, rStart2);
 
       // (catRows and pmSummaryHtml computed below after hiddenChartCats is resolved)
 
@@ -2770,13 +2775,14 @@ const App = {
 
         if (spent===0 && budget===0) return '';
         const pct  = budget>0 ? Math.min((spent/budget)*100,100) : (spent>0?100:0);
-        const over = budget>0 && spent>budget;
-        const pctN = budget>0 ? Math.round((spent/budget)*100) : 0;
         const left = budget-spent;
+        const over = baseBudget>0 && left<0;
+        const pctN = budget>0 ? Math.round((spent/budget)*100) : 0;
+        const rnote = rolloverSurplus>0 ? ` <span style="color:var(--t3);font-size:10px;">(+${this._$(rolloverSurplus)} rollover)</span>` : rolloverSurplus<0 ? ` <span style="color:var(--t3);font-size:10px;">(${this._$(-rolloverSurplus)} overspent earlier)</span>` : '';
         let badge = '';
-        if (over)         badge=`<span class="badge badge-over">Over ${this._$(Math.abs(left))}</span>`;
+        if (over)         badge=`<span class="badge badge-over">Over ${this._$(Math.abs(left))}${rnote}</span>`;
         else if(pctN>=80) badge=`<span class="badge badge-warn">${pctN}%</span>`;
-        else if(budget>0) badge=`<span class="badge badge-ok">${this._$(left)} left${rolloverSurplus>0?` <span style="color:var(--t3);font-size:10px;">(+${this._$(rolloverSurplus)} rollover)</span>`:''}</span>`;
+        else if(budget>0) badge=`<span class="badge badge-ok">${this._$(left)} left${rnote}</span>`;
         const emoji = this._catIcon(cat.name);
         return `<div class="cat-row" data-cat="${cat.name}" style="cursor:pointer;">
           <div class="cat-top">
@@ -2785,7 +2791,7 @@ const App = {
             <span class="cat-spent" style="color:${over?'var(--red)':'var(--t1)'}">${this._$(spent)}</span>
           </div>
           <div class="prog-track"><div class="prog-fill" style="width:${pct}%;background:${over?'var(--red)':cat.color}"></div></div>
-          <div class="cat-meta"><span class="cat-sub-lbl">of ${this._$(budget)}/mo${rolloverSurplus>0?` <span style="font-size:10px;color:var(--t3);">(base ${this._$(baseBudget)})</span>`:''}</span>${badge}<span style="color:var(--t3);font-size:11px;margin-left:auto;">›</span></div>
+          <div class="cat-meta"><span class="cat-sub-lbl">of ${this._$(Math.max(budget,0))}/mo${rolloverSurplus!==0?` <span style="font-size:10px;color:var(--t3);">(base ${this._$(baseBudget)})</span>`:''}</span>${badge}<span style="color:var(--t3);font-size:11px;margin-left:auto;">›</span></div>
         </div>`;
       }).join('');
 
@@ -4291,7 +4297,6 @@ const App = {
       <div class="section-lbl">Sign-in &amp; Security</div>
       <div class="group" style="margin-bottom:8px;">
         ${row('ac-pw','var(--orange,#ff9500)','🔑','Change Password','')}
-        ${row('ac-2fa','var(--green)','🛡️','Two-Step Verification', Cloud.mfaOn() ? '✅ On · authenticator app' : 'Off · add an extra sign-in code')}
         ${row('ac-reset','var(--t3)','📧','Email Me a Reset Link','If you forgot your current password')}
       </div>
       <div class="section-lbl">Sync &amp; Data</div>
@@ -4321,9 +4326,6 @@ const App = {
     $('ac-pw').onclick = () => this._acctForm('Change Password', 'Use at least 6 characters. Your other devices stay signed in.',
       [['c','password','Current password','','current-password'],['n','password','New password','','new-password'],['n2','password','Confirm new password','','new-password']], async f => {
       if (f.n !== f.n2) throw new Error('New passwords don’t match.'); await Cloud.changePassword(f.c, f.n); return 'Password changed ✓'; });
-    $('ac-2fa').onclick = () => Cloud.mfaOn()
-      ? this._acctForm('Turn Off Two-Step', 'Type your password to remove the authenticator app from your account.', [['p','password','Password','','current-password']], async f => { await Cloud.mfaRemove(f.p); return 'Two-step turned off'; }, 'Turn Off')
-      : this._acctForm('Two-Step Verification', 'Adds a 6-digit code from an authenticator app to every sign-in. Type your password to begin.', [['p','password','Password','','current-password']], async f => { const s = await Cloud.mfaStart(f.p); setTimeout(() => this._mfaSetup(s), 50); return ''; }, 'Continue');
     $('ac-reset').onclick = () => run('Sending…', async () => { await Cloud.resetPassword(u.email); status('✅ Reset link sent to ' + esc(u.email)); });
     $('gh-sync-now').onclick = () => run('Syncing…', async () => { await Cloud.sync(); this.renderView(this.s.view); this._buildGitHubSetup(); this.toast('Synced ✓'); });
     $('gh-import').onclick = () => this._acctForm('Import from GitHub', 'Enter the GitHub token you used for Spendly sync. Charges, categories, budgets and budget plans are merged in. Gist ID is optional.',
@@ -5930,6 +5932,21 @@ const App = {
     };
   },
 
+  // First month of `year` that counts toward rollover: the tracking start date if set, otherwise the month of
+  // your first charge. Earlier months aren't treated as $0 spent (that used to bank free budget).
+  _rolloverStart(year) {
+    let ym = DB.get('startDate', null);
+    if (!ym) this.txs().forEach(x => { const k = (x.date||'').slice(0,7); if (k.length === 7 && (!ym || k < ym)) ym = k; });
+    if (!ym) return 1;
+    const [y, m] = ym.split('-').map(Number); return y < year ? 1 : y > year ? 13 : m;
+  },
+  // Running balance carried into `month`: everything budgeted minus everything spent since the start.
+  // Positive = unspent money carried forward, negative = overspending you still owe. Resets each January.
+  _rolloverCarry(cat, month, start) {
+    let carry = 0;
+    for (let m = start; m < month; m++) carry += cat.monthlyBudget - (cat.monthlyData[m] || 0);
+    return carry;
+  },
   // ── Budget rollover computation ──────────────────────────────
   _computeRollover() {
     const budgets  = this.budgets();
