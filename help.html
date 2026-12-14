@@ -31,7 +31,7 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
 @media(max-width:760px){#menu{display:block}nav{position:fixed;left:0;top:55px;z-index:6;background:var(--bg);transform:translateX(-100%);transition:transform .2s;width:80%;box-shadow:2px 0 12px rgba(0,0,0,.2)}nav.open{transform:none}}
 </style></head><body>
 <header><button id="menu" aria-label="Menu">☰</button><b>💸 Spendly Help</b><span class="sp"></span><a class="btn" href="index.html">Open Spendly</a></header>
-<div class="wrap"><nav id="nav"><input id="q" type="search" placeholder="Search help…"><a href="#sync" data-id="sync"><span>🔄</span>Sync iPhone & Mac</a><a href="#autolog" data-id="autolog"><span>💬</span>Pending charges: auto-log texts</a><a href="#statement" data-id="statement"><span>📄</span>Reconcile a card statement</a><a href="#tips" data-id="tips"><span>✨</span>Everyday tips</a><a href="#accounts" data-id="accounts"><span>👤</span>Account, password & two-step</a><a href="#rollover" data-id="rollover"><span>🔁</span>Budget rollover</a><a href="#plans" data-id="plans"><span>📋</span>Budget plans & payment methods</a><a href="#data" data-id="data"><span>💾</span>Import, export & repair</a><a href="#trouble" data-id="trouble"><span>🛟</span>Troubleshooting</a></nav>
+<div class="wrap"><nav id="nav"><input id="q" type="search" placeholder="Search help…"><a href="#sync" data-id="sync"><span>🔄</span>Sync iPhone & Mac</a><a href="#autolog" data-id="autolog"><span>💬</span>Pending charges: auto-log texts</a><a href="#statement" data-id="statement"><span>📄</span>Reconcile a card statement</a><a href="#tips" data-id="tips"><span>✨</span>Everyday tips</a><a href="#accounts" data-id="accounts"><span>👤</span>Account & password</a><a href="#rollover" data-id="rollover"><span>🔁</span>Budget rollover</a><a href="#plans" data-id="plans"><span>📋</span>Budget plans & payment methods</a><a href="#data" data-id="data"><span>💾</span>Import, export & repair</a><a href="#trouble" data-id="trouble"><span>🛟</span>Troubleshooting</a></nav>
 <main><p style="color:var(--t2);margin-top:4px">Keep this page open next to Spendly and follow along. Tap any screenshot to enlarge it.</p><section id="sync"><div class="sec-h"><span>🔄</span><div><h2>Sync iPhone & Mac</h2><p>About 5 minutes, one time</p></div></div>
  <article class="step" id="sync-1"><div class="num">1</div><div class="sb"><h3>What this does</h3><div class="body">Spendly keeps your data in your own <strong>private cloud account</strong>. Any device you sign in on shows the same budget. Nobody else can see it.<br><br>All you need is an email address you can check.</div>
   
@@ -78,7 +78,9 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
   
   <div class="hint">In Spendly: <strong>Open Formats</strong></div></div></article><article class="step" id="autolog-18"><div class="num">18</div><div class="sb"><h3>Try it</h3><div class="body">After your next card charge, open <strong>Pending Charges</strong>. The charge appears with the payee and category filled in if Spendly recognizes the store. Tap ✓ to approve.<br><br>If nothing appears, check that your Shortcut ran and that the three secrets match.</div>
   
-  <div class="hint">In Spendly: <strong>Open Pending Charges</strong></div></div></article><article class="step" id="autolog-19"><div class="num">19</div><div class="sb"><h3>If it doesn’t work</h3><div class="body"><strong>“forbidden”:</strong> the key in Cloudflare doesn’t match the one in the Shortcut. Your key now syncs between your devices, so tap <strong>Copy SPENDLY_KEY value</strong> on any of them, paste it into both Cloudflare (<code>SPENDLY_KEY</code> → Edit → <strong>Deploy</strong>) and the Shortcut’s <code>x-spendly-key</code> header. Tip: copy on your iPhone and paste on your Mac with Universal Clipboard, or send it to yourself in Notes.<br><br><strong>Phone says error -1009 (not connected):</strong> the Shortcut couldn’t get online.<br>1. Settings → Cellular → scroll to <strong>Shortcuts</strong> → on<br>2. Turn off Low Data Mode and Low Power Mode<br>3. Turn off any VPN<br>4. Add a <strong>Wait 3 seconds</strong> action at the very top of the Shortcut<br><br><strong>No banner at all:</strong> check Messages → Filters isn’t hiding the sender, and that Message Contains is exactly the word you chose.<br><br><strong>Banner OK but nothing in Pending:</strong> SPENDLY_UID in Cloudflare must match the account ID shown in Pending Charges.</div>
+  <div class="hint">In Spendly: <strong>Open Pending Charges</strong></div></div></article><article class="step" id="autolog-19"><div class="num">19</div><div class="sb"><h3>Still failing? Find out why</h3><div class="body">1. On your iPhone, open your <strong>.workers.dev address</strong> in Safari. It should say <strong>Spendly worker v4 ok</strong>. If it says anything else, paste the latest service code into Cloudflare again and tap <strong>Deploy</strong>.<br>2. In the Shortcut, add a <strong>Show Result</strong> action after Get Contents of URL, then run it by hand. The words it shows say what’s wrong: <strong>forbidden</strong> (key), <strong>empty</strong> (the <em>text</em> field has nothing in it), <strong>auth error</strong> (copy FIREBASE_REFRESH_TOKEN again), <strong>save error</strong> (account ID or database rule).<br>3. Open <strong>Pending Charges</strong>. The “Last request from your phone” line shows what the worker actually received.<br>4. If the header is the problem, delete it and end the address with <strong>?k=</strong> and your key instead, e.g. <code>https://yourname.workers.dev/?k=YOURKEY</code>.<br>5. Meanwhile, nothing is lost: tap <strong>＋ Paste a charge text manually</strong> in Pending Charges and paste the bank’s text.</div>
+  
+  </div></article><article class="step" id="autolog-20"><div class="num">20</div><div class="sb"><h3>If it doesn’t work</h3><div class="body"><strong>“forbidden”:</strong> the key in Cloudflare doesn’t match the one in the Shortcut. Your key now syncs between your devices, so tap <strong>Copy SPENDLY_KEY value</strong> on any of them, paste it into both Cloudflare (<code>SPENDLY_KEY</code> → Edit → <strong>Deploy</strong>) and the Shortcut’s <code>x-spendly-key</code> header. Tip: copy on your iPhone and paste on your Mac with Universal Clipboard, or send it to yourself in Notes.<br><br><strong>Phone says error -1009 (not connected):</strong> the Shortcut couldn’t get online.<br>1. Settings → Cellular → scroll to <strong>Shortcuts</strong> → on<br>2. Turn off Low Data Mode and Low Power Mode<br>3. Turn off any VPN<br>4. Add a <strong>Wait 3 seconds</strong> action at the very top of the Shortcut<br><br><strong>No banner at all:</strong> check Messages → Filters isn’t hiding the sender, and that Message Contains is exactly the word you chose.<br><br><strong>Banner OK but nothing in Pending:</strong> SPENDLY_UID in Cloudflare must match the account ID shown in Pending Charges.</div>
   
   </div></article></section><section id="statement"><div class="sec-h"><span>📄</span><div><h2>Reconcile a card statement</h2><p>2 minutes, any time</p></div></div>
  <article class="step" id="statement-1"><div class="num">1</div><div class="sb"><h3>Download from Fidelity</h3><div class="body">On your bank’s or card issuer’s website, open your card’s activity or statements and download as <strong>CSV</strong> (the Excel-style file). Any bank works. The first time, Spendly shows how it read the columns and you confirm.</div>
@@ -94,21 +96,17 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
   
   </div></article><article class="step" id="tips-3"><div class="num">3</div><div class="sb"><h3>Something wrong?</h3><div class="body"><strong>Sync error:</strong> sign out and back in under Settings → Account.<br><strong>Different data on two devices:</strong> both must be signed in with the same email.<br><strong>No pending charges:</strong> check the Shortcut ran and the Worker secrets are correct.</div>
   
-  </div></article></section><section id="accounts"><div class="sec-h"><span>👤</span><div><h2>Account, password & two-step</h2><p>Sign in, change details, add an authenticator app</p></div></div><div class="ref">
+  </div></article></section><section id="accounts"><div class="sec-h"><span>👤</span><div><h2>Account & password</h2><p>Sign in and change your details</p></div></div><div class="ref">
   <p>Spendly needs a verified email account so your budget syncs privately between devices. Open <strong>Settings → your name</strong> (or tap your initial at the top right) to manage it.</p>
   <h3>Change your name, email or password</h3><p>Everything is under <strong>Account</strong>. Email changes send a confirmation link to the new address; the change applies once you tap it.</p>
-  <h3>Two-step verification</h3><p>Account → Sign-in &amp; Security → <strong>Two-Step Verification</strong>. Scan the QR code with an authenticator app (1Password, Google Authenticator, Authy, Apple Passwords), then type the 6-digit code to finish. From then on, signing in asks for a code after your password.</p>
-  <p class="note"><strong>One-time setup in Firebase:</strong> Authentication → Sign-in method → Advanced → Multi-factor authentication → enable <strong>TOTP</strong>. Google requires upgrading the project to Identity Platform for this (it has a generous free tier but needs the Blaze plan).</p>
-  <h3>Lost your authenticator?</h3><p>Firebase can’t bypass two-step for you. Keep the setup key somewhere safe when you enroll. If you’re locked out, remove the second factor in the Firebase console (Authentication → Users → the user).</p>
   <h3>Forgot your password</h3><p>On the sign-in page tap <strong>Forgot password?</strong> and follow the emailed link.</p></div></section><section id="rollover"><div class="sec-h"><span>🔁</span><div><h2>Budget rollover</h2><p>What it does and when to use it</p></div></div><div class="ref">
-  <p>Rollover carries <strong>unspent budget</strong> from one month into the next, per category. If your Gifts budget is $50 and you spend $20, next month Gifts has $80.</p>
-  <ul><li>Only a surplus carries. Overspending uses up any carried amount but never creates a debt.</li>
-  <li>It applies to every category with a budget; there’s no per-category switch or cap.</li>
+  <p>Rollover turns your category budgets into a <strong>running balance</strong> for the year. Each month, whatever you didn’t spend is added to next month, and whatever you overspent is taken off it.</p>
+  <p>Example: Clothing is budgeted at $50. You spend $20 in January (+$30 carried) and $110 in February (−$30 carried). March’s budget is $50 minus $30 = $20.</p>
+  <ul><li>It counts from your tracking start date (or your first charge), so months before you started aren’t treated as $0 spent.</li>
+  <li>It resets each January and applies to every category with a budget.</li>
   <li>Turn it on or off in <strong>Settings → Budget Rollover</strong>. Nothing is deleted when it’s off.</li></ul>
   <h3>Is it worth it?</h3>
-  <p><strong>Good for</strong> irregular spending: gifts, travel, car maintenance, medical, clothing. The money you didn’t use is still there when the big bill arrives.</p>
-  <p><strong>Not great for</strong> fixed bills (rent, subscriptions) where there’s never a surplus, and habit categories like dining out or groceries, where a growing cushion can quietly license overspending.</p>
-  <p>Rule of thumb: leave it off unless you’re deliberately saving up in specific categories.</p></div></section><section id="plans"><div class="sec-h"><span>📋</span><div><h2>Budget plans & payment methods</h2><p>Tagging charges</p></div></div><div class="ref">
+  <p><strong>Good for</strong> irregular spending (gifts, travel, car repairs, clothing) where you want a yearly allowance rather than a strict monthly one. <strong>Not great for</strong> fixed bills, or if you want each month judged on its own. In that case leave it off.</p></div></section><section id="plans"><div class="sec-h"><span>📋</span><div><h2>Budget plans & payment methods</h2><p>Tagging charges</p></div></div><div class="ref">
   <p><strong>Budget plans</strong> are separate budgets (for example Monthly, Vacation, Wedding). A charge can belong to one or more plans. <strong>Payment methods</strong> record how you paid (cash, debit, a card).</p>
   <h3>Bulk-tag with a CSV</h3><p>Export a CSV from Settings. It has <strong>Payment Method</strong> and <strong>Budget Plans</strong> columns (several plans separated by <code>|</code>). Fill them in a spreadsheet and import the file back. Charges you already have are updated, not duplicated, and unknown names are created automatically.</p></div></section><section id="data"><div class="sec-h"><span>💾</span><div><h2>Import, export & repair</h2><p>CSV, Excel, backups and duplicates</p></div></div><div class="ref">
   <ul><li><strong>Export</strong> CSV or Excel from Settings → Data. Exporting records a backup date.</li>
@@ -120,41 +118,52 @@ code{background:var(--bg);border-radius:6px;padding:1px 5px;font-size:13px}
   <li><strong>Shortcut says 400:</strong> the request didn’t contain the notification text. The reply now says exactly why (empty, forbidden, auth error).</li>
   <li><strong>Stuck on Loading at sign-in:</strong> the device is offline and has no saved session.</li></ul></div></section></main></div>
 <div id="zoom"><img alt=""></div>
-<script type="text/plain" id="worker-src">// Cloudflare Worker v3: receives a charge text from an iPhone Shortcut and saves it
+<script type="text/plain" id="worker-src">// Cloudflare Worker v4: receives a charge text from an iPhone Shortcut and saves it
 // into your Spendly pending inbox in Firebase. Spendly reads the text itself, so any bank works.
 // Secrets: FIREBASE_REFRESH_TOKEN, SPENDLY_UID, SPENDLY_KEY
-const API_KEY = 'AIzaSyBs45pUjlY76vBRN26W3r54Z6tn1m6X5SU', PROJECT = 'spendly-sync';
+// Open this worker's address in Safari: it should say "Spendly worker v4 ok".
+const API_KEY = 'AIzaSyBs45pUjlY76vBRN26W3r54Z6tn1m6X5SU', PROJECT = 'spendly-sync', VERSION = 'v4';
+const s = v => ({ stringValue: String(v) });
 export default {
   async fetch(req, env) {
-    if (req.method !== 'POST') return new Response('ok');
-    if (req.headers.get('x-spendly-key') !== env.SPENDLY_KEY) return new Response('forbidden: wrong x-spendly-key', { status: 403 });
+    const url = new URL(req.url);
+    if (req.method !== 'POST') return new Response('Spendly worker ' + VERSION + ' ok');
     // Accept JSON, form data or plain text (Shortcuts can send any of them, and bank text can break hand-built JSON)
     const raw = await req.text();
-    let text = '', date = '';
-    try { const j = JSON.parse(raw); text = j.text ?? j.body ?? j.message ?? ''; date = j.date ?? ''; if (typeof j === 'string') text = j; }
+    let text = '', date = '', bodyKey = '';
+    try { const j = JSON.parse(raw); if (typeof j === 'string') text = j; else { text = j.text ?? j.body ?? j.message ?? ''; date = j.date ?? ''; bodyKey = j.key ?? ''; } }
     catch {
       const f = new URLSearchParams(raw);
-      if (f.get('text') || f.get('body') || f.get('message')) { text = f.get('text') || f.get('body') || f.get('message'); date = f.get('date') || ''; }
+      if (f.get('text') || f.get('body') || f.get('message')) { text = f.get('text') || f.get('body') || f.get('message'); date = f.get('date') || ''; bodyKey = f.get('key') || ''; }
       else { const m = raw.match(/"text"\s*:\s*"([\s\S]*?)"\s*(?:,\s*"date"|\}\s*$)/); text = m ? m[1].replace(/\\n/g, '\n') : raw; const d = raw.match(/"date"\s*:\s*"([^"]*)"/); date = d ? d[1] : ''; }
     }
     if (Array.isArray(text)) text = text.join('\n');
+    if (text &amp;&amp; typeof text === 'object') text = JSON.stringify(text);
     text = String(text ?? '').trim();
-    if (!text) return new Response('empty: no text found in request (got ' + raw.length + ' chars)', { status: 400 });
-    const dt = new Date(date); date = isNaN(dt) ? new Date().toISOString().slice(0, 10) : dt.toISOString().slice(0, 10);
+    // The key can come from the x-spendly-key header, a ?k= address parameter, or a "key" field. Stray spaces and line breaks are ignored.
+    const clean = x => String(x || '').replace(/\s+/g, ''), key = clean(req.headers.get('x-spendly-key') || url.searchParams.get('k') || bodyKey), want = clean(env.SPENDLY_KEY);
+    if (!want || key !== want) return new Response('forbidden: ' + (key ? 'the key does not match SPENDLY_KEY in Cloudflare' : 'no key received (header x-spendly-key, or ?k= in the address)'), { status: 403 });
     const t = await fetch(`https://securetoken.googleapis.com/v1/token?key=${API_KEY}`, {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'grant_type=refresh_token&amp;refresh_token=' + encodeURIComponent(env.FIREBASE_REFRESH_TOKEN),
     });
-    if (!t.ok) return new Response('auth error: FIREBASE_REFRESH_TOKEN rejected (' + t.status + ')', { status: 502 });
+    if (!t.ok) return new Response('auth error: FIREBASE_REFRESH_TOKEN rejected (' + t.status + '). Copy it again from Spendly (it expires if you change your password).', { status: 502 });
     const { id_token } = await t.json();
-    const id = crypto.randomUUID(), s = v => ({ stringValue: String(v) });
-    const item = { id: s(id), text: s(text), date: s(date || new Date().toISOString().slice(0, 10)), received: { integerValue: String(Date.now()) } };
-    const url = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/spendly_pending/${env.SPENDLY_UID}?updateMask.fieldPaths=items.%60${id}%60`;
-    const r = await fetch(url, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${id_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fields: { items: { mapValue: { fields: { [id]: { mapValue: { fields: item } } } } } } }),
+    const dt = new Date(date); date = isNaN(dt) ? new Date().toISOString().slice(0, 10) : dt.toISOString().slice(0, 10);
+    const id = crypto.randomUUID();
+    const note = text ? 'saved' : 'no text found in the request';
+    // "debug" is shown at the top of Pending Charges so you can see what your phone actually sent
+    const debug = { mapValue: { fields: { at: { integerValue: String(Date.now()) }, ct: s(req.headers.get('content-type') || ''), len: { integerValue: String(raw.length) }, preview: s(raw.slice(0, 80)), ok: { booleanValue: !!text }, note: s(note) } } };
+    const fields = { debug }, mask = ['debug'];
+    if (text) {
+      mask.push('items.`' + id + '`');
+      fields.items = { mapValue: { fields: { [id]: { mapValue: { fields: { id: s(id), text: s(text), date: s(date), received: { integerValue: String(Date.now()) } } } } } } };
+    }
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/spendly_pending/${env.SPENDLY_UID}?` + mask.map(m => 'updateMask.fieldPaths=' + encodeURIComponent(m)).join('&amp;'), {
+      method: 'PATCH', headers: { Authorization: `Bearer ${id_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ fields }),
     });
-    return new Response(r.ok ? 'saved' : 'save error ' + r.status + ': ' + (await r.text()).slice(0, 200), { status: r.ok ? 200 : 502 });
+    if (!r.ok) return new Response('save error ' + r.status + ': ' + (await r.text()).slice(0, 300), { status: 502 });
+    return text ? new Response('saved') : new Response('empty: ' + note + ' (got ' + raw.length + ' characters, content-type "' + (req.headers.get('content-type') || 'none') + '"). In the Shortcut, the JSON field named text must contain the Shortcut Input.', { status: 400 });
   },
 };</script>
 <script>
