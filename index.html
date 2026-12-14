@@ -906,7 +906,7 @@ export default {
 // ============================================================
 
 // ── Version ──────────────────────────────────────────────────
-const CURRENT_VERSION = '2.6.0';
+const CURRENT_VERSION = '2.07.0';
 // Where the in-app feedback form sends email. Put your address between the quotes.
 const FEEDBACK_EMAIL = '';
 
@@ -937,7 +937,23 @@ const FIREBASE_CONFIG = {
   appId: "1:39068783662:web:721883af457cbf68f83bbf"
 };
 const SYNC_COL = 'spendly_sync', PENDING_COL = 'spendly_pending', DELETED_COL = 'spendly_deleted';
-const PREF_KEYS = ['textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
+const DIRECT_COL = 'spendly_inbox', BOX_COL = 'spendly_boxes';
+// Rules to add in Firebase → Firestore → Rules (inside the "documents" match). The long random box id in the address is the password.
+const DIRECT_RULES = `    // Text auto-logging straight from the iPhone Shortcut (no Cloudflare). Anyone can ADD to an inbox only if they know its secret box id.
+    match /spendly_boxes/{box} {
+      allow create: if verified() && request.resource.data.ownerUid == request.auth.uid && box.size() >= 24;
+      allow read, delete: if verified() && resource.data.ownerUid == request.auth.uid;
+      allow update: if false;
+    }
+    match /spendly_inbox/{box}/items/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['text', 'date'])
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 60))
+        && exists(/databases/$(database)/documents/spendly_boxes/$(box));
+      allow read, delete: if verified() && get(/databases/$(database)/documents/spendly_boxes/$(box)).data.ownerUid == request.auth.uid;
+    }
+`;
+const PREF_KEYS = ['directBox','textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
 const SYNC_KEYS = [...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
 const Cloud = {
   user: null, _unsub: [], _remoteDirty: true, _lastSaved: null,
@@ -948,7 +964,7 @@ const Cloud = {
     const old = DB.get('cloudUid', null);
     if (old) this.db.collection(DELETED_COL).doc(old).get().then(d => { if (d.exists) this.wipeLocal(); }).catch(() => {});
     this.auth.onAuthStateChanged(u => {
-      this.user = u; this._stop();
+      this.user = u; this._stop(); this._relisten = false;
       const prev = DB.get('cloudUid', null);
       if (u && prev && prev !== u.uid) this.clearLocal();   // a different account: never mix their data
       if (u) DB.set('cloudUid', u.uid);
@@ -967,10 +983,12 @@ const Cloud = {
       if (s.metadata.hasPendingWrites) return;
       const d = s.data(); if (d && d.saved === this._lastSaved) return;   // our own write echoing back
       this._remoteDirty = true; App._syncTick(false);
-    }, e => console.warn('Sync listener:', e.message)));
+    }, e => { console.warn('Sync listener:', e.message); if (e.code === 'permission-denied' && !this._relisten) { this._relisten = true; this.user.getIdToken(true).then(() => { this._stop(); this._start(); }).catch(() => {}); } }));
     this._unsub.push(this._ref(PENDING_COL).onSnapshot(s => {
       if (s.exists) { DB.set('pendingOn', true); App._pendingPull(true); }
     }, () => {}));
+    const box = DB.get('directBox', null);
+    if (box) this._unsub.push(this.db.collection(DIRECT_COL).doc(box).collection('items').onSnapshot(q => { if (!q.empty) App._pendingPull(true); }, () => {}));
     App._syncTick(true); this._autoImport();
   },
   // Store data gzipped when the browser supports it (keeps well under Firestore's 1 MB per document)
@@ -984,7 +1002,12 @@ const Cloud = {
     if (d.z) return JSON.parse(await new Response(new Blob([d.z.toUint8Array()]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
     return d.data ? JSON.parse(d.data) : null;
   },
-  async _read() { const s = await this._ref().get(); return s.exists ? this._decode(s.data()) : null; },
+  // A token minted before you verified your email lacks the verified flag. Refresh it once and retry.
+  async _retry(fn) {
+    try { return await fn(); }
+    catch (e) { if (e.code !== 'permission-denied') throw e; await this.user.reload(); this.user = this.auth.currentUser; await this.user.getIdToken(true); return fn(); }
+  },
+  async _read() { return this._retry(async () => { const s = await this._ref().get(); return s.exists ? this._decode(s.data()) : null; }); },
 
   // Pack all app data into one object
   // Pack all app data into one object
@@ -1026,7 +1049,8 @@ const Cloud = {
   async push() {
     if (!this.creds()) throw new Error('Not signed in');
     const p = this._pack(); this._lastSaved = p._saved;
-    await this._ref().set({ ...(await this._encode(p)), saved: p._saved, ownerUid: this.user.uid });
+    const body = { ...(await this._encode(p)), saved: p._saved, ownerUid: this.user.uid };
+    await this._retry(() => this._ref().set(body));
     DB.set('lastGhSync', new Date().toISOString());
   },
 
@@ -1235,7 +1259,7 @@ const Cloud = {
       'auth/requires-recent-login': 'For your security, sign out and back in, then try again.',
       'auth/invalid-verification-code': 'That code is wrong or expired. Try the newest one.', 'auth/code-expired': 'That code expired. Try the newest one.', 'auth/second-factor-already-in-use': 'Two-step is already on.',
       'auth/operation-not-allowed': 'Two-step isn’t enabled for this project yet. Turn on TOTP in Firebase → Authentication → Sign-in method → Advanced.', 'auth/unsupported-first-factor': 'Verify your email first.',
-      'permission-denied': 'Access denied. Make sure your email is verified, then try again.',
+      'permission-denied': 'Firebase refused access. Sign out and back in once. If it keeps happening, your Firestore rules need publishing (Help Center → Troubleshooting).',
     };
     return map[c] || (/Failed to fetch|NetworkError|Load failed|offline/i.test(m) ? 'No internet connection. Try again when you’re online.' : m);
   },
@@ -1266,22 +1290,47 @@ const DEFAULT_TEXT_PATTERNS = [
 
 // ── Pending charges (private Firestore inbox: spendly_pending/{uid}.items) ──
 const Pending = {
-  gid() { return DB.get('pendingOn', false) && Cloud.creds() ? Cloud.user.uid : null; },
+  gid() { return (DB.get('pendingOn', false) || DB.get('directBox', null)) && Cloud.creds() ? Cloud.user.uid : null; },
+  directUrl() { const b = DB.get('directBox', null); return b ? `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents/${DIRECT_COL}/${b}/items` : null; },
+  // Create (or reset) your private inbox address. The random box id is the secret.
+  async setup(reset) {
+    if (!Cloud.creds()) throw new Error('Sign in to Cloud Sync first');
+    let box = DB.get('directBox', null);
+    if (box && !reset) return box;
+    const old = box; box = Array.from(crypto.getRandomValues(new Uint8Array(24)), x => (x % 36).toString(36)).join('');
+    try { await Cloud._retry(() => Cloud.db.collection(BOX_COL).doc(box).set({ ownerUid: Cloud.user.uid })); }
+    catch (e) { if (e.code === 'permission-denied') throw new Error('The new database rules aren’t published yet. Do step 2 of the guide first.'); throw e; }
+    if (old) Cloud.db.collection(BOX_COL).doc(old).delete().catch(() => {});
+    DB.set('directBox', box); DB.set('pendingOn', true); return box;
+  },
+  async setupWorker() {
+    if (!Cloud.creds()) throw new Error('Sign in to Cloud Sync first');
+    try { await Cloud._retry(() => Cloud._ref(PENDING_COL).set({ ownerUid: Cloud.user.uid }, { merge: true })); }
+    catch (e) { if (e.code === 'permission-denied') throw new Error('Your Firestore rules are missing the spendly_pending rule. In Firebase → Firestore → Rules add: match /spendly_pending/{uid} { allow read, write: if verified() && request.auth.uid == uid; } then Publish.'); throw e; }
+    DB.set('pendingOn', true); return Cloud.user.uid;
+  },
   async del(ids) {
     if (!Cloud.creds() || !ids.length) return;
-    const FP = firebase.firestore.FieldPath, gone = firebase.firestore.FieldValue.delete(), args = [];
-    ids.forEach(id => args.push(new FP('items', id), gone));
-    await Cloud._ref(PENDING_COL).update(...args);
-  },
-  async setup() {
-    if (!Cloud.creds()) throw new Error('Sign in to Cloud Sync first');
-    await Cloud._ref(PENDING_COL).set({ ownerUid: Cloud.user.uid }, { merge: true });
-    DB.set('pendingOn', true); return Cloud.user.uid;
+    const dIds = ids.filter(x => x.startsWith('d_')), wIds = ids.filter(x => !x.startsWith('d_')), box = DB.get('directBox', null);
+    if (dIds.length && box) await Promise.all(dIds.map(x => Cloud.db.collection(DIRECT_COL).doc(box).collection('items').doc(x.slice(2)).delete().catch(() => {})));
+    if (wIds.length) {
+      const FP = firebase.firestore.FieldPath, gone = firebase.firestore.FieldValue.delete(), args = [];
+      wIds.forEach(id => args.push(new FP('items', id), gone));
+      await Cloud._ref(PENDING_COL).update(...args).catch(() => {});
+    }
   },
   async pull() {
     if (!this.gid()) return 0;
-    const s = await Cloud._ref(PENDING_COL).get();
-    const items = (s.exists && s.data().items) || {};
+    let s; try { s = await Cloud._ref(PENDING_COL).get(); } catch { s = { exists: false, data: () => ({}) }; }
+    const items = { ...((s.exists && s.data().items) || {}) };
+    const box = DB.get('directBox', null);
+    if (box) {   // texts posted straight from the Shortcut
+      try {
+        const q = await Cloud._retry(() => Cloud.db.collection(DIRECT_COL).doc(box).collection('items').get());
+        q.forEach(d => { const v = d.data(); if (!v.text) return; const dt = new Date(v.date), n = new Date(), z = x => String(x).padStart(2, '0'), x2 = isNaN(dt) ? n : dt;
+          items['d_' + d.id] = { id: 'd_' + d.id, text: v.text, date: `${x2.getFullYear()}-${z(x2.getMonth() + 1)}-${z(x2.getDate())}`, received: Date.now() }; });
+      } catch (e) { console.warn('Direct inbox:', e.message); }
+    }
     if (s.exists && s.data().debug) DB.set('pendingDebug', s.data().debug);
     const done = DB.get('pendingDone', {}), list = DB.get('pending', []);
     const have = new Set(list.map(x => x.id)); let n = 0; const stale = [];
@@ -1655,7 +1704,20 @@ const App = {
         { t:'Verify your email', b:'Open the email from Spendly and tap the link. Then come back and tap <strong>I’ve verified my email</strong>. Spendly opens and syncing starts right away.<br><br>No email? Check spam, or tap <strong>Resend email</strong>.', acts:[A('Open Account →','gosync')] },
         { t:'Add your second device', b:'On the other device, open Spendly and <strong>Sign In</strong> with the same email and password. Both devices merge their data.<br><br><strong>Tip:</strong> On iPhone, open Spendly in Safari → Share → <strong>Add to Home Screen</strong>. On Mac Safari, File → <strong>Add to Dock</strong>.' },
       ]},
-    { id:'autolog', icon:'💬', title:'Pending charges: auto-log texts', sub:'About 20 minutes, one time · with screenshots',
+    { id:'direct', icon:'💬', title:'Auto-log bank & Venmo texts', sub:'About 10 minutes · no extra accounts needed',
+      steps:[
+        { t:'How it works', b:`When your bank (or Venmo) texts you about a charge, a Shortcut on your iPhone sends the text <strong>straight to your private Spendly inbox</strong>. Nothing else to sign up for. You approve each charge with one tap in <strong>Pending Charges</strong>.<br><br>You’ll need: ✅ to be signed in to Spendly, and the Shortcuts app on your iPhone.` },
+        { t:'Publish the new database rules', b:`Firebase needs to know your inbox is allowed to receive texts. One time only:<br>1. Tap <strong>Copy rules</strong>, then <strong>Open Firebase rules</strong>.<br>2. In the editor, click at the end of the last <code>match</code> block (just above the final two <code>}</code> lines) and paste.<br>3. Click <strong>Publish</strong>.`, acts:[A('Copy rules','copyrules'),A('Open Firebase rules','openfirebase')] },
+        { t:'Create your inbox address', b:`Tap <strong>Create my inbox</strong>, then <strong>Copy address</strong>. The address contains a long random code that works like a password, so keep it private. (Using a Mac? Send it to yourself in Notes to get it onto your iPhone.)`, acts:[A('Create my inbox','directsetup'),A('Copy address','directurl')] },
+        { t:'Shortcut 1 of 3: New automation', b:`On your iPhone open <strong>Shortcuts → Automation → +</strong> and choose <strong>Message</strong>.<br>1. Leave Sender as <strong>Any Sender</strong>.<br>2. Tap <strong>Message Contains</strong> and type a word in every charge text, like your bank’s name.<br>3. Pick <strong>Run Immediately</strong>, tap <strong>Next</strong>, then <strong>Create New Shortcut</strong>.` },
+        { t:'Shortcut 2 of 3: Send the text', b:`Search for <strong>Get Contents of URL</strong> and add it. Tap its <strong>›</strong>, then:<br>1. <strong>URL:</strong> paste your inbox address.<br>2. <strong>Method:</strong> POST.<br>3. <strong>Request Body:</strong> JSON. Tap <strong>Add new field</strong>, choose <strong>Dictionary</strong>, name it <code>fields</code>.<br>4. Tap <code>fields</code> to open it. Add a field: <strong>Dictionary</strong>, named <code>text</code>.<br>5. Tap <code>text</code> to open it. Add a field: <strong>Text</strong>, named <code>stringValue</code>. For its value choose the variable <strong>Shortcut Input</strong>.` },
+        { t:'Shortcut 3 of 3: Add the date', b:`Go back into <code>fields</code>. Add another <strong>Dictionary</strong> named <code>date</code>. Inside it add a <strong>Text</strong> field named <code>stringValue</code> and choose the variable <strong>Current Date</strong>. Tap the blue ✓ to save.<br><br>The finished body looks like: fields → text → stringValue = Shortcut Input, and fields → date → stringValue = Current Date.` },
+        { t:'Test it', b:`Tap <strong>Copy test command</strong>, paste it into Terminal on your Mac and run it. A reply containing <code>"name"</code> means it worked. Then open <strong>Pending Charges</strong>. The test charge appears.<br><br><strong>PERMISSION_DENIED</strong> = the rules in step 2 aren’t published, or the address is wrong.<br><strong>INVALID_ARGUMENT</strong> = the Shortcut’s body isn’t shaped as in steps 5–6.`, acts:[A('Copy test command','directtest'),A('Open Pending Charges →','gopending')] },
+        { t:'Teach Spendly your texts', b:`Spendly reads each text itself, so any bank works. Open <strong>Text &amp; Statement Formats</strong>, paste one of your charge texts, and check the amount and store are right. If not, type them as they appear and tap <strong>Learn this format</strong>.`, acts:[A('Open Text Formats →','formats')] },
+        { t:'Add Venmo (optional)', b:`Make a second automation exactly the same way, with <strong>Message Contains = Venmo</strong> (or set Sender to Venmo’s number). Use the same address. Turn on text notifications for payments in the Venmo app first.` },
+        { t:'If the address leaks', b:`Anyone with your address could add fake pending charges (they can’t read anything, and you approve each one). To replace it, tap below, then paste the new address into the Shortcut.`, acts:[A('Make a new address','directreset')] },
+      ]},
+    { id:'autolog', icon:'☁️', title:'Auto-log with Cloudflare (advanced)', sub:'Optional · only if the simple way doesn’t suit you',
       steps:[
         { t:'How it works', b:`When your bank (or Venmo) texts you about a charge, your iPhone passes the text to a small free service. That service drops it into your <strong>Pending Charges</strong> inbox. You approve new charges with one tap.<br><br>You’ll need: ✅ Sync connected (guide above), a free <strong>Cloudflare</strong> account, and your iPhone. Tap any screenshot to enlarge it.` },
         { t:'Turn on the inbox', b:'This creates a private inbox for pending charges in your cloud account.', acts:[A('Turn on pending inbox','setuppending')] },
@@ -1736,7 +1798,7 @@ const App = {
       ov.innerHTML = `<div class="quick-add-sheet" style="max-height:88vh;overflow-y:auto;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><div style="font-size:18px;font-weight:800;">Setup Guide</div><span style="display:flex;gap:8px;align-items:center;"><button class="g-tab" style="border:none;background:none;color:var(--blue);font-weight:600;font-size:13px;">↗ New tab</button><button id="g-x" style="border:none;background:var(--bg);width:28px;height:28px;border-radius:50%;">✕</button></span></div>
         <div style="font-size:13px;color:var(--t2);margin-bottom:12px;line-height:1.5;">Pick a topic. You can come back here any time from <strong>Settings → Setup Guide</strong>.</div>
-        ${guides.map(g=>{ const ok = (g.id==='sync'&&synced)||(g.id==='autolog'&&inbox);
+        ${guides.map(g=>{ const ok = (g.id==='sync'&&synced)||(g.id==='direct'&&inbox);
           return `<div class="g-row" data-g="${g.id}" style="display:flex;align-items:center;gap:12px;background:var(--bg);border-radius:var(--r);padding:12px;margin-bottom:8px;cursor:pointer;">
           <div style="font-size:26px;">${g.icon}</div><div style="flex:1;"><div style="font-weight:700;">${g.title}</div><div style="font-size:12px;color:var(--t2);">${g.sub}</div></div>
           <div style="font-size:12px;font-weight:700;color:${ok?'var(--green)':'var(--t3)'};">${ok?'✅ Done':'›'}</div></div>`; }).join('')}
@@ -1753,7 +1815,13 @@ const App = {
         else if (name==='formats') { close(); this._openFormats(''); }
         else if (name==='gopending') { close(); this._openPending(); }
         else if (name==='gorecon') { close(); const f = document.createElement('input'); f.type='file'; f.accept='.csv'; f.onchange = () => this._reconcileCSV(f.files[0]); f.click(); }
-        else if (name==='setuppending') { if (!Cloud.creds()) { this.toast('Sign in to Cloud Sync first (Sync guide)','error'); return; } const id = await Pending.setup(); this.toast('Inbox ready ✓'); }
+        else if (name==='setuppending') { if (!Cloud.creds()) { this.toast('Sign in to Cloud Sync first (Sync guide)','error'); return; } const id = await Pending.setupWorker(); this.toast('Inbox ready ✓'); }
+        else if (name==='directsetup') { if (!Cloud.creds()) { this.toast('Sign in to Cloud Sync first','error'); return; } await Pending.setup(); this.toast('Inbox ready ✓ Now copy the address'); }
+        else if (name==='directreset') { if (confirm('Make a new inbox address? Your Shortcut must be updated with the new one.')) { await Pending.setup(true); this.toast('New address ready. Copy it into the Shortcut'); } }
+        else if (name==='directurl') { const u = Pending.directUrl(); u ? this._copy(u,'Address copied ✓') : this.toast('Tap “Create my inbox” first','error'); }
+        else if (name==='copyrules') this._copy(DIRECT_RULES,'Rules copied ✓');
+        else if (name==='openfirebase') window.open(`https://console.firebase.google.com/project/${FIREBASE_CONFIG.projectId}/firestore/rules`,'_blank');
+        else if (name==='directtest') { const u = Pending.directUrl(); u ? this._copy(`curl -X POST "${u}" -H "Content-Type: application/json" -d '{"fields":{"text":{"stringValue":"Your card ending in 1234 was charged $5.00 at TEST SHOP."},"date":{"stringValue":"${new Date().toISOString().slice(0,10)}"}}}'`,'Test command copied ✓') : this.toast('Tap “Create my inbox” first','error'); }
         else if (name==='copyworker') this._copy(document.getElementById('worker-src').textContent.trim(),'Service code copied ✓');
         else if (name==='copytoken') { Cloud.creds() ? this._copy(Cloud.user.refreshToken,'Sign-in key copied. Keep it private.') : this.toast('Sign in to Cloud Sync first','error'); }
         else if (name==='copyid') { Pending.gid() ? this._copy(Pending.gid(),'Account ID copied ✓') : this.toast('Do “Turn on the inbox” first','error'); }
@@ -1877,8 +1945,8 @@ const App = {
     });
     ov.querySelector('#pn-all').onclick = () => { let n=0; ov.querySelectorAll('.pn-row').forEach(r=>{ if(approve(r)) n++; }); this.toast(`✅ ${n} charge${n!==1?'s':''} logged`); };
     ov.querySelector('#pn-close').onclick = () => ov.remove();
-    ov.querySelector('#pn-help').onclick = () => { ov.remove(); this._openGuide('autolog'); };
-    const pw = ov.querySelector('#pn-walk'); if (pw) pw.onclick = () => { ov.remove(); this._openGuide('autolog'); };
+    ov.querySelector('#pn-help').onclick = () => { ov.remove(); this._openGuide('direct'); };
+    const pw = ov.querySelector('#pn-walk'); if (pw) pw.onclick = () => { ov.remove(); this._openGuide('direct'); };
     ov.addEventListener('click', e => { if (e.target===ov) ov.remove(); });
     ov.querySelector('#pn-paste').onclick = () => this._acctForm('Add a charge text', 'Paste the text message from your bank or Venmo. Spendly reads the amount and store the same way as an automatic one.',
       [['t','text','Paste the charge text','','off']], async f => {
@@ -1887,7 +1955,7 @@ const App = {
         list2.push({ id, text:f.t, date:new Date().toISOString().slice(0,10), received:Date.now(), src:'text', ...(q ? { amount:q.amount, raw:q.raw } : { amount:null, raw:f.t, unparsed:true }) });
         DB.set('pending', list2); this._updatePendingUI(); ov.remove(); setTimeout(() => this._openPending(), 100); return 'Added to pending ✓'; });
     const su = ov.querySelector('#pn-setup');
-    if (su) su.onclick = async () => { try { await Pending.setup(); ov.remove(); this._openPending(); } catch(e) { this.toast(Cloud.friendly(e), 'error'); } };
+    if (su) su.onclick = async () => { try { await Pending.setup(); ov.remove(); this._openGuide('direct'); } catch(e) { this.toast(Cloud.friendly(e), 'error'); } };
     const cp = ov.querySelector('#pn-copy');
     if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(Pending.gid()); this.toast('Copied ✓'); } catch {} };
   },
@@ -1895,7 +1963,7 @@ const App = {
   _walkButtons() {
     const pd = !!Pending.gid(), rd = !!DB.get('lastReconcile', null);
     const b = (id, ico, t, s, done) => `<button class="walk-btn ${done?'done':''}" data-walk="${id}"><span class="wb-ico">${ico}</span><span><div class="wb-t">${t}</div><div class="wb-s">${s}</div></span><span class="wb-go">›</span></button>`;
-    return b('autolog','📥', pd?'Pending charges':'Walk me through Pending Charges', pd?'✅ Set up · tap to review the guide':'Auto-log bank &amp; Venmo texts · about 20 min', pd)
+    return b('direct','📥', pd?'Pending charges':'Walk me through Pending Charges', pd?'✅ Set up · tap to review the guide':'Auto-log bank &amp; Venmo texts · about 20 min', pd)
          + b('statement','📄', rd?'Reconcile a statement':'Walk me through Reconcile Statement', rd?'✅ Done once · tap to review the guide':'Check a card statement for missing charges · 2 min', rd);
   },
   _bindWalk(root) { root.querySelectorAll('[data-walk]').forEach(el => el.onclick = () => this._openGuide(el.dataset.walk)); },
