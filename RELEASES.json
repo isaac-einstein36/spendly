@@ -1,7 +1,15 @@
 [
   {
+  "version": "2.7.0",
+  "date": "2026-12-14",
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Bug fixes to text logging. Removed cloudfare requirement"
+  ]
+},   
+  {
   "version": "2.6.0",
-  "date": "2026-12-14,
+  "date": "2026-12-14",
   "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
   "notes": [
     "Bug fixes for automatic text-based charge logging"
