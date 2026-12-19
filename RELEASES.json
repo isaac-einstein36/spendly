@@ -1,4 +1,13 @@
-[ 
+[
+{
+  "version": "2.10.0",
+  "date": "2026-12-19",
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Import/Export CSV issues",
+    "Edit access to recurring charges"
+  ]
+},   
 {
   "version": "2.9.0",
   "date": "2026-12-19",
