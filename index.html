@@ -906,7 +906,7 @@ export default {
 // ============================================================
 
 // ── Version ──────────────────────────────────────────────────
-const CURRENT_VERSION = '2.7.0';
+const CURRENT_VERSION = '2.8.0';
 // Where the in-app feedback form sends email. Put your address between the quotes.
 const FEEDBACK_EMAIL = '';
 
@@ -952,6 +952,48 @@ const DIRECT_RULES = `    // Text auto-logging straight from the iPhone Shortcut
         && exists(/databases/$(database)/documents/spendly_boxes/$(box));
       allow read, delete: if verified() && get(/databases/$(database)/documents/spendly_boxes/$(box)).data.ownerUid == request.auth.uid;
     }
+`;
+const FULL_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Only signed-in users whose email is verified may touch anything.
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function mine()     { return resource.data.ownerUid == request.auth.uid; }
+    // Friends/partners may only append to the "inbox" field (friend requests, join notices).
+    function onlyInbox() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inbox']); }
+
+    // Your private data, rest timer and push subscriptions: owner only (doc id = your uid).
+    match /spendly_sync/{uid} { allow read, write: if verified() && request.auth.uid == uid; }
+    match /spendly_rest/{uid} { allow read, write: if verified() && request.auth.uid == uid; }
+    match /spendly_push/{uid} { allow read, write: if verified() && request.auth.uid == uid; }
+    // Pending-charges inbox used by the optional Cloudflare method
+    match /spendly_pending/{uid} { allow read, write: if verified() && request.auth.uid == uid; }
+
+    // Shared profile (friends) and live "lift together" sessions.
+    match /spendly_share/{id} {
+      allow read: if verified();
+      allow create: if verified() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if verified() && ((mine() && request.resource.data.ownerUid == request.auth.uid) || onlyInbox());
+      allow delete: if verified() && mine();
+    }
+    match /spendly_live/{id} {
+      allow read: if verified();
+      allow create: if verified() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if verified() && ((mine() && request.resource.data.ownerUid == request.auth.uid) || onlyInbox());
+      allow delete: if verified() && mine();
+    }
+
+    // Marker written just before an account is deleted so your other devices know to wipe themselves.
+    match /spendly_deleted/{uid} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if verified() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+` + DIRECT_RULES + `  }
+}
 `;
 const PREF_KEYS = ['directBox','textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
 const SYNC_KEYS = [...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
@@ -1141,6 +1183,27 @@ const Cloud = {
     return { changed: changedLocal || settingsChanged };
   },
 
+  // Tests each piece of the database access and says what to fix
+  async diagnose() {
+    const u = this.user, out = [], add = (ok, m) => out.push((ok === true ? '✅ ' : ok === false ? '❌ ' : 'ℹ️ ') + m);
+    if (!u) return { lines: ['Not signed in.'], hint: '' };
+    add(null, 'Project: ' + FIREBASE_CONFIG.projectId); add(null, 'Account: ' + u.email);
+    let claim = null;
+    try { await u.reload(); this.user = this.auth.currentUser; claim = (await this.user.getIdTokenResult(true)).claims.email_verified === true; } catch (e) { add(false, 'Couldn’t refresh your sign-in: ' + (e.code || e.message)); }
+    add(claim, 'Sign-in proof says email verified: ' + claim);
+    const test = async (label, fn, optional) => { try { await fn(); add(true, label); return true; } catch (e) { add(optional ? null : false, label + ' → ' + (e.code || e.message)); return false; } };
+    const readOk = await test('Read your synced data (spendly_sync)', () => this._ref().get());
+    const writeOk = await test('Save your synced data', () => this._ref().set({ diag: Date.now() }, { merge: true }));
+    await test('Cloudflare inbox (spendly_pending), optional', () => this._ref(PENDING_COL).get(), true);
+    const box = DB.get('directBox', null);
+    if (box) await test('Text inbox (spendly_inbox), optional', () => this.db.collection(DIRECT_COL).doc(box).collection('items').get(), true);
+    let hint = '';
+    if (claim === false) hint = 'Firebase doesn’t see your email as verified. Use “Resend email” on the sign-in screen, open the newest link, then sign out and back in.';
+    else if (!readOk || !writeOk) hint = 'Your sign-in is fine, but Firebase’s published rules are refusing spendly_sync. In Firebase → Firestore Database → Rules, replace everything with the rules below (tap Copy rules) and click Publish. Make sure it’s the project “' + FIREBASE_CONFIG.projectId + '”.';
+    else hint = 'Sync access works. Any permission message came from an optional piece; the lines marked ℹ️ show which.';
+    return { lines: out, hint };
+  },
+
   // ── One-time import from the old GitHub Gist storage ──
   async importGist(token, gistId) {
     if (!this.creds()) throw new Error('Not signed in');
@@ -1259,7 +1322,7 @@ const Cloud = {
       'auth/requires-recent-login': 'For your security, sign out and back in, then try again.',
       'auth/invalid-verification-code': 'That code is wrong or expired. Try the newest one.', 'auth/code-expired': 'That code expired. Try the newest one.', 'auth/second-factor-already-in-use': 'Two-step is already on.',
       'auth/operation-not-allowed': 'Two-step isn’t enabled for this project yet. Turn on TOTP in Firebase → Authentication → Sign-in method → Advanced.', 'auth/unsupported-first-factor': 'Verify your email first.',
-      'permission-denied': 'Firebase refused access. Sign out and back in once. If it keeps happening, your Firestore rules need publishing (Help Center → Troubleshooting).',
+      'permission-denied': 'Firebase refused access. Open Settings → Account → Run Diagnostics to see exactly why.',
     };
     return map[c] || (/Failed to fetch|NetworkError|Load failed|offline/i.test(m) ? 'No internet connection. Try again when you’re online.' : m);
   },
@@ -4373,6 +4436,7 @@ const App = {
         ${row('gh-import','var(--orange,#ff9500)','📥','Import from Old GitHub Sync','Bring over data from before the Firebase move')}
         ${row('gh-pull','var(--indigo)','⬇️','Pull from Cloud','Replace this device’s data with the cloud copy')}
         ${row('gh-push','var(--teal)','⬆️','Push to Cloud','Replace the cloud copy with this device’s data')}
+        ${row('ac-diag','var(--orange,#ff9500)','🩺','Run Diagnostics','Find out why sync is failing')}
         ${row('gh-guide','var(--green)','📖','How Sync Works','')}
       </div>
       <div class="group" style="margin:16px 16px 8px;">
@@ -4386,6 +4450,23 @@ const App = {
     const run = async (m, fn) => { status('⏳ ' + m); try { await fn(); } catch (e) { status('❌ ' + Cloud.friendly(e)); } };
     $('ac-back').onclick = () => this._buildSettings();
     $('gh-guide').onclick = () => this._openGuide('sync');
+    $('ac-diag').onclick = async () => {
+      this.toast('Checking…');
+      const r = await Cloud.diagnose(), ov = document.createElement('div'); ov.className = 'quick-add-overlay';
+      const e2 = x => String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      ov.innerHTML = `<div class="quick-add-sheet" style="max-height:88vh;overflow-y:auto;"><div style="font-size:18px;font-weight:800;margin-bottom:8px;">Diagnostics</div>
+        <div style="font-size:13px;line-height:1.7;white-space:pre-wrap;">${r.lines.map(e2).join('\n')}</div>
+        <div style="font-size:13px;line-height:1.5;margin:12px 0;padding:10px;border-radius:10px;background:var(--bg);">${e2(r.hint)}</div>
+        <button class="btn-full" id="dg-rules">Copy rules</button>
+        <button class="btn-full" id="dg-open" style="background:var(--indigo);">Open Firebase rules</button>
+        <button class="btn-full" id="dg-copy" style="background:var(--bg);color:var(--t2);border:1px solid var(--border2);">Copy results</button>
+        <button class="btn-full" id="dg-x" style="background:var(--bg);color:var(--t2);border:1px solid var(--border2);">Close</button></div>`;
+      document.body.appendChild(ov);
+      ov.querySelector('#dg-rules').onclick = () => this._copy(FULL_RULES, 'Rules copied ✓');
+      ov.querySelector('#dg-open').onclick = () => window.open(`https://console.firebase.google.com/project/${FIREBASE_CONFIG.projectId}/firestore/rules`, '_blank');
+      ov.querySelector('#dg-copy').onclick = () => this._copy(r.lines.join('\n') + '\n' + r.hint, 'Results copied ✓');
+      ov.querySelector('#dg-x').onclick = () => ov.remove();
+    };
     $('ac-name').onclick = () => this._acctForm('Name', 'Shown on your account.', [['n','text','Name',u.displayName||'','name']], async f => {
       if (!f.n) throw new Error('Type a name.'); await Cloud.updateName(f.n); return 'Name updated ✓'; });
     $('ac-email').onclick = () => this._acctForm('Change Email', 'We’ll send a link to your new address. Your email changes once you tap it, and you’ll sign in with the new one.',
