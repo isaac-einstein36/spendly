@@ -1,4 +1,12 @@
 [
+    {
+  "version": "2.8.0",
+  "date": "2026-12-19",
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Addressing syncing issues"
+  ]
+},   
   {
   "version": "2.7.0",
   "date": "2026-12-14",
