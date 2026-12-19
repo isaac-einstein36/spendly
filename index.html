@@ -924,7 +924,15 @@ const DB = {
     try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; }
     catch { return def; }
   },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e) { console.error(e); } },
+  _quiet: 0,
+  set(k, v) {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+      if (!this._quiet && SETTING_KEYS.includes(k)) { const m = this.get('setMods', {}); m[k] = new Date().toISOString(); localStorage.setItem('setMods', JSON.stringify(m)); }
+    } catch(e) { console.error(e); }
+  },
+  // Writes that aren't a user edit (defaults, merged-in cloud data) don't get an "edited now" stamp
+  quiet(fn) { this._quiet++; try { return fn(); } finally { this._quiet--; } },
 };
 
 // ── Firebase sync (Auth + Firestore) ─────────────────────────
@@ -996,7 +1004,8 @@ service cloud.firestore {
 }
 `;
 const PREF_KEYS = ['directBox','textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
-const SYNC_KEYS = [...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
+const SETTING_KEYS = ['cats','budgets','recurring','rollover','paymentMethods','budgetPlans', ...PREF_KEYS];
+const SYNC_KEYS = ['setMods','settingsMod','recurSkip',...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
 const Cloud = {
   user: null, _unsub: [], _remoteDirty: true, _lastSaved: null,
   init() {
@@ -1031,7 +1040,7 @@ const Cloud = {
     }, () => {}));
     const box = DB.get('directBox', null);
     if (box) this._unsub.push(this.db.collection(DIRECT_COL).doc(box).collection('items').onSnapshot(q => { if (!q.empty) App._pendingPull(true); }, () => {}));
-    App._syncTick(true); this._autoImport();
+    App._syncTick(true);
   },
   // Store data gzipped when the browser supports it (keeps well under Firestore's 1 MB per document)
   async _encode(o) {
@@ -1058,6 +1067,7 @@ const Cloud = {
       _v: 3,
       _saved: new Date().toISOString(),
       _settingsMod: DB.get('settingsMod', ''),
+      _setMods: this._localMods(),
       lastReconcile: DB.get('lastReconcile', null),
       workerKey: DB.get('workerKey', ''), workerKeyMod: DB.get('workerKeyMod', ''),
       txs:       DB.get('txs', []),
@@ -1075,6 +1085,7 @@ const Cloud = {
   // Unpack + write to local storage
   _unpack(data) {
     if (!data || (data._v !== 2 && data._v !== 3)) return false;
+    DB.quiet(() => {
     DB.set('txs',       data.txs     || []);
     DB.set('deletedIds', data.deletedIds || {});
     DB.set('cats',      data.cats    || DEFAULT_CATS);
@@ -1084,6 +1095,8 @@ const Cloud = {
     DB.set('paymentMethods', data.paymentMethods || DEFAULT_PAYMENT_METHODS);
     if (data.budgetPlans?.length) DB.set('budgetPlans', data.budgetPlans);
     Object.entries(data.prefs || {}).forEach(([k, v]) => PREF_KEYS.includes(k) && DB.set(k, v));
+    });
+    DB.set('setMods', data._setMods || Object.fromEntries(SETTING_KEYS.map(k => [k, data._settingsMod || ''])));
     return true;
   },
 
@@ -1105,6 +1118,11 @@ const Cloud = {
     DB.set('lastGhSync', new Date().toISOString());
   },
 
+  // When each setting was last edited on this device. Older installs only had one stamp for everything.
+  _localMods() {
+    const m = DB.get('setMods', null); if (m) return m;
+    const g = DB.get('settingsMod', ''); return Object.fromEntries(SETTING_KEYS.filter(k => DB.get(k, null) !== null).map(k => [k, g]));
+  },
   _sig(arr) { return JSON.stringify([...arr].sort((x,y)=>x.id<y.id?-1:1)); },
 
   // Merge remote into local, push only if remote is missing something.
@@ -1115,7 +1133,11 @@ const Cloud = {
     if (!force && !this._remoteDirty) return { changed: false };
     this._remoteDirty = false;
     const remote = await this._read();
-    if (!remote) { await this.push(); return { changed: false }; } // first sync
+    if (!remote) {   // first ever sync for this account: bring over old GitHub data if this device still has it, then upload
+      const tk = DB.get('gh_token', null);
+      if (tk) { try { await this.importGist(tk, DB.get('gh_gist_id', null)); App.toast('Imported your GitHub data ✓'); return { changed: true }; } catch (e) { console.warn('GitHub import:', e.message); } }
+      await this.push(); return { changed: false };
+    }
     return this._merge(remote);
   },
 
@@ -1157,21 +1179,22 @@ const Cloud = {
     let settingsChanged = false, settingsPush = false;
     DB.set('txs', merged);
 
-    // Settings: newest edit wins (falls back to save time for older data)
-    const rMod = remote._settingsMod || '', lMod = DB.get('settingsMod', '');
-    const oldLogic = remote._saved && (!DB.get('lastGhSync', null) || new Date(remote._saved) > new Date(DB.get('lastGhSync')));
-    const remoteWins = forceSettings || (rMod ? rMod > lMod : oldLogic);
-    if (remoteWins) {
-      const keys = [['cats','cats'],['budgets','budgets'],['recurring','recurring'],['rollover','rollover'],['paymentMethods','paymentMethods'],['budgetPlans','budgetPlans']];
-      keys.forEach(([k, rk]) => { if (rk === 'budgetPlans' && !remote[rk]?.length) return; if (remote[rk] !== undefined && JSON.stringify(DB.get(k, null)) !== JSON.stringify(remote[rk])) { DB.set(k, remote[rk]); settingsChanged = true; } });
-      if (rMod) DB.set('settingsMod', rMod);
-    } else if (lMod > rMod) settingsPush = true;
-
-    PREF_KEYS.forEach(k => {
-      const rv = remote.prefs?.[k], lv = DB.get(k, null);
-      if (rv != null && (lv === null || (remoteWins && JSON.stringify(rv) !== JSON.stringify(lv)))) { DB.set(k, rv); settingsChanged = true; }
-      else if (lv !== null && rv == null) settingsPush = true;
+    // Settings: each one is merged on its own, so editing categories on one device can't undo a payment-method
+    // change on another. The most recently edited copy wins; a setting you've never edited loses to the cloud's.
+    const rMods = remote._setMods || Object.fromEntries(SETTING_KEYS.map(k => [k, remote._settingsMod || '']));
+    const lMods = this._localMods(), newMods = { ...lMods };
+    SETTING_KEYS.forEach(k => {
+      const isPref = PREF_KEYS.includes(k), rv = isPref ? remote.prefs?.[k] : remote[k], lv = DB.get(k, null);
+      const rs = rMods[k] || '', ls = lMods[k] || '';
+      if (k === 'budgetPlans' && !rv?.length) { if (lv?.length) settingsPush = true; return; }
+      if (rv == null) { if (lv != null) settingsPush = true; return; }
+      if (lv != null && JSON.stringify(rv) === JSON.stringify(lv)) { newMods[k] = rs > ls ? rs : ls; return; }
+      const takeRemote = lv == null || forceSettings || rs > ls || (rs === ls && !ls) || false;
+      if (takeRemote) { DB.quiet(() => DB.set(k, rv)); newMods[k] = forceSettings ? new Date().toISOString() : rs; settingsChanged = true; if (forceSettings) settingsPush = true; }
+      else settingsPush = true;
     });
+    DB.set('setMods', newMods);
+    DB.set('settingsMod', Object.values(newMods).reduce((a, b) => b > a ? b : a, ''));
     const lr = DB.get('lastReconcile', null), rr = remote.lastReconcile || null;
     if (rr && (!lr || rr.at > lr.at)) DB.set('lastReconcile', rr); else if (lr && (!rr || lr.at > rr.at)) settingsPush = true;
     // Shared auto-logging key: newest wins; on a tie the smaller string wins so devices converge
@@ -1205,7 +1228,7 @@ const Cloud = {
   },
 
   // ── One-time import from the old GitHub Gist storage ──
-  async importGist(token, gistId) {
+  async importGist(token, gistId, overwriteSettings) {
     if (!this.creds()) throw new Error('Not signed in');
     const H = { Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
     const api = async u => { const r = await fetch(u, { headers: H, cache: 'no-store' }); if (r.status === 401) throw new Error('GitHub rejected that token.'); if (!r.ok) throw new Error('GitHub error ' + r.status); return r.json(); };
@@ -1222,7 +1245,7 @@ const Cloud = {
     if (f.truncated) raw = await (await fetch(f.raw_url)).text();
     const remote = JSON.parse(raw);
     if (!remote || (remote._v !== 2 && remote._v !== 3)) throw new Error('Unrecognised data format.');
-    await this._merge(remote, true);
+    await this._merge(remote, !!overwriteSettings);
     ['gh_token','gh_gist_id'].forEach(k => localStorage.removeItem(k));
     return { txs: (remote.txs || []).length, plans: (remote.budgetPlans || []).length };
   },
@@ -1714,6 +1737,10 @@ const App = {
     v.forEach(t => { const o = prev.get(t.id);
       if (!o) { if (!t._mod) t._mod = now; }
       else { const { _mod:a, ...x } = o, { _mod:b, ...y } = t; if (JSON.stringify(x) !== JSON.stringify(y)) t._mod = now; } });
+    // Anything removed from the list leaves a tombstone, whichever screen removed it, so sync can't bring it back.
+    // A removed auto-logged charge also marks its month as skipped so it isn't posted again.
+    const keep = new Set(v.map(t => t.id)), gone = [...prev.values()].filter(o => !keep.has(o.id));
+    if (gone.length) { const del = DB.get('deletedIds', {}); gone.forEach(o => { del[o.id] = now; if (o.recurring_id && o.date) del[`rec_${o.recurring_id}_${o.date.slice(0,7)}`] = now; }); DB.set('deletedIds', del); }
     DB.set('txs', v);       this._scheduleSync(); this._triggerUpdateCheck(); },
   saveRecurring(v) { this._touchSettings(); DB.set('recurring', v); this._scheduleSync(); },
   paymentMethods() { return DB.get('paymentMethods', DEFAULT_PAYMENT_METHODS); },
@@ -2265,15 +2292,19 @@ const App = {
   },
   init() {
     // Ensure defaults exist
-    if (!localStorage.getItem('cats'))      DB.set('cats', DEFAULT_CATS);
-    if (!localStorage.getItem('budgets'))   DB.set('budgets', DEFAULT_BUDGETS);
+    DB.quiet(() => {
+      if (!localStorage.getItem('cats'))      DB.set('cats', DEFAULT_CATS);
+      if (!localStorage.getItem('budgets'))   DB.set('budgets', DEFAULT_BUDGETS);
+    });
     if (!localStorage.getItem('txs'))       DB.set('txs', []);
-    if (!localStorage.getItem('recurring')) DB.set('recurring', []);
-    if (!localStorage.getItem('rollover'))  DB.set('rollover', {});
+    DB.quiet(() => {
+      if (!localStorage.getItem('recurring')) DB.set('recurring', []);
+      if (!localStorage.getItem('rollover'))  DB.set('rollover', {});
+    });
     if (!localStorage.getItem('deletedIds')) DB.set('deletedIds', {});
-    // Prune tombstones older than 90 days — they'll never affect a sync that old
+    // Prune tombstones older than ~2 years
     const deleted = DB.get('deletedIds', {});
-    const cutoff  = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+    const cutoff  = new Date(Date.now() - 800 * 24 * 60 * 60 * 1000).toISOString();
     const pruned  = Object.fromEntries(Object.entries(deleted).filter(([,ts]) => ts > cutoff));
     if (Object.keys(pruned).length !== Object.keys(deleted).length) DB.set('deletedIds', pruned);
     if (!localStorage.getItem('paymentMethods')) DB.set('paymentMethods', DEFAULT_PAYMENT_METHODS);
@@ -2328,6 +2359,7 @@ const App = {
     if (!recs.length) return;
     const txs   = this.txs();
     const existing = new Set(txs.filter(t=>t.recurring_id).map(t=>`${t.recurring_id}|${t.date?.substring(0,7)}`));
+    const deletedNow = DB.get('deletedIds', {});
     let added = 0;
     recs.filter(r=>r.active).forEach(r => {
       // Check start month constraint
@@ -2343,13 +2375,13 @@ const App = {
       if (monthsSinceStart < 0) return; // before start
       if (monthsSinceStart % interval !== 0) return; // not a firing month
 
-      const key = `${r.id}|${yms}`;
-      if (existing.has(key)) return;
+      const key = `${r.id}|${yms}`, rid = `rec_${r.id}_${yms}`;
+      if (existing.has(key) || deletedNow[rid]) return;
 
       const day = Math.min(r.day || 1, new Date(y, m, 0).getDate());
       const date = `${yms}-${String(day).padStart(2,'0')}`;
       txs.push({
-        id: crypto.randomUUID(),
+        id: rid,   // same id on every device, so two devices posting the same month can't double up
         createdAt: new Date().toISOString(),
         recurring_id: r.id,
         amount: r.amount,
@@ -2699,7 +2731,7 @@ const App = {
     if (!plan) {
       const activeNames = new Set(cats.map(c=>c.name));
       const pruned = Object.fromEntries(Object.entries(budgets).filter(([k])=>activeNames.has(k)));
-      if (Object.keys(pruned).length !== Object.keys(budgets).length) this.saveBudgets(pruned);
+      if (Object.keys(pruned).length !== Object.keys(budgets).length) DB.quiet(() => DB.set('budgets', pruned));
     }
 
     const avgMonthly = monthsElapsed > 0 ? totalYTD / monthsElapsed : 0;
@@ -4479,7 +4511,7 @@ const App = {
     $('gh-sync-now').onclick = () => run('Syncing…', async () => { await Cloud.sync(); this.renderView(this.s.view); this._buildGitHubSetup(); this.toast('Synced ✓'); });
     $('gh-import').onclick = () => this._acctForm('Import from GitHub', 'Enter the GitHub token you used for Spendly sync. Charges, categories, budgets and budget plans are merged in. Gist ID is optional.',
       [['t','password','GitHub token','','off'],['g','text','Gist ID (optional)','','off']], async f => {
-      if (!f.t) throw new Error('Paste your GitHub token.'); const r = await Cloud.importGist(f.t, f.g); this.renderView(this.s.view); return `Imported ${r.txs} charges and ${r.plans} budget plans ✓`; });
+      if (!f.t) throw new Error('Paste your GitHub token.'); const over = confirm('Also restore categories (with subcategories), budgets, plans and payment methods from GitHub?\n\nOK = replace the ones on this device with GitHub’s versions.\nCancel = only add missing charges and fill in anything empty.'); const r = await Cloud.importGist(f.t, f.g, over); this.renderView(this.s.view); return `Imported ${r.txs} charges and ${r.plans} budget plans ✓`; });
     $('gh-pull').onclick = () => { if (confirm('This will overwrite your local data with the cloud copy. Continue?')) run('Pulling…', async () => { await Cloud.pull(); this._buildGitHubSetup(); this.toast('Pulled from cloud ✓'); }); };
     $('gh-push').onclick = () => run('Pushing…', async () => { await Cloud.push(); status('✅ Pushed successfully!'); });
     $('ac-out').onclick = () => { if (confirm('Sign out? Your data is saved to the cloud and removed from this device.')) run('Saving and signing out…', () => Cloud.signOut()); };
