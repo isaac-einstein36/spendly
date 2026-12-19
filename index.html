@@ -906,7 +906,7 @@ export default {
 // ============================================================
 
 // ── Version ──────────────────────────────────────────────────
-const CURRENT_VERSION = '2.9.0';
+const CURRENT_VERSION = '2.10.0';
 // Where the in-app feedback form sends email. Put your address between the quotes.
 const FEEDBACK_EMAIL = '';
 
@@ -1166,9 +1166,8 @@ const Cloud = {
         const b = ro.get(s); if (!b) return;
         a.sort((x, y) => x.id < y.id ? -1 : 1); b.sort((x, y) => x.id < y.id ? -1 : 1);
         for (let i = 0; i < Math.min(a.length, b.length); i++) {
-          const keep = a[i].id < b[i].id ? a[i] : b[i], drop = keep === a[i] ? b[i] : a[i];
-          if (!keep.payment_method && drop.payment_method) { keep.payment_method = drop.payment_method; keep._mod = now; }
-          if (!keep.budget_ids?.length && drop.budget_ids?.length) { keep.budget_ids = drop.budget_ids; keep._mod = now; }
+          const A = a[i], B = b[i], am = A._mod || '', bm = B._mod || '';
+          const keep = am !== bm ? (am > bm ? A : B) : (A.id < B.id ? A : B), drop = keep === A ? B : A;
           byId.delete(drop.id); mergedDeleted[drop.id] = now; dropped++;
         }
       });
@@ -2394,6 +2393,7 @@ const App = {
         id: rid,   // same id on every device, so two devices posting the same month can't double up
         createdAt: new Date().toISOString(),
         recurring_id: r.id,
+        ...(r.payment_method ? { payment_method: r.payment_method } : {}),
         amount: r.amount,
         category: r.category,
         subcategory: r.subcategory || '',
@@ -3942,6 +3942,13 @@ const App = {
             <div style="font-size:12px;color:var(--t2);margin-top:1px;">Early, repeated or orphaned auto-logged charges</div>
           </div>
         </div>
+        <div class="set-item" id="s-tidypm" style="cursor:pointer;">
+          <div class="set-icon" style="background:var(--indigo);">💳</div>
+          <div style="flex:1;">
+            <div class="set-name">Tidy Payment Methods</div>
+            <div style="font-size:12px;color:var(--t2);margin-top:1px;">Fix odd names like credit-card-1796…, merge duplicates</div>
+          </div>
+        </div>
         <div class="set-item" id="s-repair">
           <div class="set-icon" style="background:var(--teal);">🔧</div>
           <div style="flex:1;">
@@ -4029,10 +4036,11 @@ const App = {
     document.getElementById('s-repair').onclick = ()=>this._repairDates();
     document.getElementById('s-dedupe').onclick = ()=>this._removeDuplicates();
     document.getElementById('s-audit').onclick = ()=>this._auditCharges();
+    document.getElementById('s-tidypm').onclick = ()=>this._tidyMethods();
     document.getElementById('s-updates').onclick = ()=>this._buildUpdatesSettings();
     document.getElementById('s-restart').onclick = ()=>{
       if(confirm('This will clear ALL data (charges, categories, budgets, recurring) and show the welcome screen. You stay signed in to Cloud Sync.\n\nContinue?')) {
-        DB.set('txs',[]);
+        this.saveTxs([]);
         DB.set('cats', DEFAULT_CATS);
         DB.set('budgets', {});
         DB.set('recurring', []);
@@ -4046,7 +4054,7 @@ const App = {
     };
     document.getElementById('s-clear').onclick = ()=>{
       if(confirm('Delete ALL charges? Categories and budgets are kept. This cannot be undone.')) {
-        DB.set('txs',[]);this.toast('All charges deleted');this._buildSettings();
+        this.saveTxs([]);this.toast('All charges deleted');this._buildSettings();
       }
     };
   },
@@ -4160,11 +4168,12 @@ const App = {
   _txRow(t) {
     const pm = this.paymentMethods().find(m => m.id === t.payment_method), plans = this.budgetPlans();
     const pl = (t.budget_ids || []).map(id => plans.find(p => p.id === id)?.name).filter(Boolean).join(' | ');
-    return [t.date, t.amount, t.category, t.subcategory||'', t.payee||'', t.note||'', pm ? pm.name : (t.payment_method||''), pl];
+    return [t.date, t.amount, t.category, t.subcategory||'', t.payee||'', t.note||'', pm ? pm.name : '', pl];
   },
   // Find a payment method / budget plan by name or id, creating it when the name is new
   _ensurePM(name) {
-    const k = String(name||'').trim(); if (!k) return null;
+    let k = String(name||'').trim(); if (!k) return null;
+    if (/[-_ ]\d{10,}$/.test(k)) k = k.replace(/[-_ ]\d{10,}$/, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim() || k;   // credit-card-1796839284858 → Credit Card
     const list = this.paymentMethods(), hit = list.find(m => m.id === k || m.name.toLowerCase() === k.toLowerCase());
     if (hit) return hit.id;
     let id = k.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'pm'; while (list.some(m => m.id === id)) id += '-2';
@@ -4321,6 +4330,18 @@ const App = {
     document.body.appendChild(ov);
     ov.querySelector('#pl-x').onclick = () => ov.remove();
     ov.querySelector('#pl-go').onclick = () => { const ids = [...new Set([...ov.querySelectorAll('input:checked')].map(c => c.dataset.id))]; if (!ids.length) { this.toast('Nothing ticked'); return; } ov.remove(); onDone(ids); };
+  },
+  // Merges payment methods with machine-made names (credit-card-1796839284858) into clean ones, and same-name duplicates
+  _tidyMethods() {
+    const odd = n => /[-_ ]\d{10,}$/.test(n), clean = n => odd(n) ? (n.replace(/[-_ ]\d{10,}$/, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).trim() || n) : n;
+    const list = this.paymentMethods().map(m => ({ ...m })), map = {}, out = [];
+    list.forEach(m => { const nm = clean(m.name), first = out.find(o => o.name.toLowerCase() === nm.toLowerCase());
+      if (first) { map[m.id] = first.id; } else { out.push({ ...m, name: nm }); } });
+    const merged = Object.keys(map).length, renamed = list.filter(m => odd(m.name)).length;
+    if (!merged && !renamed) { this.toast('Payment methods already tidy ✓'); return; }
+    if (!confirm(`Tidy payment methods?\n\n${renamed} oddly named method${renamed===1?'':'s'} will get clean names and ${merged} duplicate${merged===1?'':'s'} will be merged into another. Charges are moved over automatically.`)) return;
+    const txs = this.txs(); txs.forEach(x => { if (map[x.payment_method]) x.payment_method = map[x.payment_method]; });
+    this.saveTxs(txs); this.savePaymentMethods(out); this.toast('Payment methods tidied ✓'); this._buildSettings();
   },
   // Finds charges that look wrong, so you can clear them out in one go
   _auditCharges() {
@@ -5801,7 +5822,7 @@ const App = {
         id: crypto.randomUUID(),
         active: true,
         amount: d.amount, category: d.category,
-        subcategory: d.subcategory, payee: d.payee, note: d.note,
+        subcategory: d.subcategory, payee: d.payee, note: d.note, payment_method: d.payment_method || '',
         day: new Date(d.date+'T12:00:00').getDate() || new Date().getDate(),
         freq: 'monthly',
         startYM: d.date?.substring(0,7) || this._today().substring(0,7),
@@ -6106,6 +6127,8 @@ const App = {
       {v:'annual',     l:'Annual (once a year)'},
     ];
     const freqOpts = FREQS.map(f=>`<option value="${f.v}" ${(r.freq||'monthly')===f.v?'selected':''}>${f.l}</option>`).join('');
+    const catOpts = this.cats().map(c=>`<option value="${c.name.replace(/"/g,'&quot;')}" ${c.name===r.category?'selected':''}>${c.name}</option>`).join('');
+    const pastCount = this.txs().filter(x => x.recurring_id === r.id).length;
     const ov = this._overlay(`
       <div class="sheet-handle"></div>
       <div class="sheet-hdr"><span class="sheet-title">Edit Recurring</span><button class="sheet-close" id="re-x">✕</button></div>
@@ -6114,6 +6137,11 @@ const App = {
           <div style="font-size:15px;font-weight:700;">${r.payee||r.category}</div>
           <div style="font-size:13px;color:var(--t2);margin-top:2px;">${r.category}${r.subcategory?' · '+r.subcategory:''} · ${this._$(r.amount)}</div>
         </div>
+        <div class="ff"><label class="fl">Name</label><input class="fi" id="re-payee" type="text" value="${(r.payee||'').replace(/"/g,'&quot;')}" placeholder="e.g. Rent, Spotify"></div>
+        <div class="ff"><label class="fl">Category</label><select class="fs" id="re-cat">${catOpts}</select></div>
+        <div class="ff"><label class="fl">Subcategory</label><select class="fs" id="re-sub"></select></div>
+        <div class="ff"><label class="fl">Payment method</label><select class="fs" id="re-pm"><option value="">None</option>${this.paymentMethods().map(p=>`<option value="${p.id}" ${r.payment_method===p.id?'selected':''}>${p.icon} ${p.name}</option>`).join('')}</select></div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:4px 0 14px;"><input type="checkbox" id="re-apply" checked style="margin-top:3px;"><span>Also update the <strong>${pastCount}</strong> past charge${pastCount===1?'':'s'} this posted (name, category, subcategory and payment method; amounts and dates stay as they are)</span></label>
         <div class="ff">
           <label class="fl">Amount</label>
           <div class="amt-wrap"><span class="amt-pre">$</span>
@@ -6140,6 +6168,9 @@ const App = {
         </div>
         <div style="height:8px;"></div>
       </div>`);
+    const fillSubs = () => { const c = this.cats().find(x => x.name === ov.querySelector('#re-cat').value), cur = ov.querySelector('#re-sub').dataset.v ?? r.subcategory ?? '';
+      ov.querySelector('#re-sub').innerHTML = '<option value="">None</option>' + (c?.subcategories || []).map(s => `<option value="${s.replace(/"/g,'&quot;')}" ${s===cur?'selected':''}>${s}</option>`).join(''); delete ov.querySelector('#re-sub').dataset.v; };
+    fillSubs(); ov.querySelector('#re-cat').onchange = () => { ov.querySelector('#re-sub').dataset.v = ''; fillSubs(); };
     ov.querySelector('#re-x').onclick = () => ov.remove();
     ov.querySelector('#re-cancel').onclick = () => ov.remove();
     ov.querySelector('#re-save').onclick = () => {
@@ -6150,7 +6181,14 @@ const App = {
       if (!amt || amt <= 0) { this.toast('Enter a valid amount','error'); return; }
       const recs = this.recurring();
       const idx  = recs.findIndex(x=>x.id===r.id);
-      if (idx >= 0) { recs[idx] = {...recs[idx], day, freq, amount: amt, startYM}; this.saveRecurring(recs); }
+      const payee = ov.querySelector('#re-payee').value.trim(), category = ov.querySelector('#re-cat').value, subcategory = ov.querySelector('#re-sub').value, payment_method = ov.querySelector('#re-pm').value;
+      if (!category) { this.toast('Pick a category','error'); return; }
+      if (idx >= 0) { recs[idx] = {...recs[idx], day, freq, amount: amt, startYM, payee, category, subcategory, payment_method}; this.saveRecurring(recs); }
+      if (ov.querySelector('#re-apply').checked) {
+        const txs = this.txs(); let n = 0;
+        txs.forEach(x => { if (x.recurring_id !== r.id) return; x.payee = payee; x.category = category; x.subcategory = subcategory; if (payment_method) x.payment_method = payment_method; else delete x.payment_method; n++; });
+        if (n) this.saveTxs(txs);
+      }
       ov.remove();
       this.toast('Recurring charge updated ✓');
       this._buildRecurringManager();
