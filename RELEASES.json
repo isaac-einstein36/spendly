@@ -1,5 +1,13 @@
 [
     {
+  "version": "2.9.0",
+  "date": "2026-12-19",
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Addressing category syncing and account merging issues"
+  ]
+},   
+    {
   "version": "2.8.0",
   "date": "2026-12-19",
   "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
