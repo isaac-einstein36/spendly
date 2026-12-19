@@ -1005,7 +1005,7 @@ service cloud.firestore {
 `;
 const PREF_KEYS = ['directBox','textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
 const SETTING_KEYS = ['cats','budgets','recurring','rollover','paymentMethods','budgetPlans', ...PREF_KEYS];
-const SYNC_KEYS = ['setMods','settingsMod','recurSkip',...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
+const SYNC_KEYS = ['deletedPlans','settingsBackup','setMods','settingsMod','recurSkip',...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
 const Cloud = {
   user: null, _unsub: [], _remoteDirty: true, _lastSaved: null,
   init() {
@@ -1078,6 +1078,7 @@ const Cloud = {
       rollover:  DB.get('rollover', {}),
       paymentMethods: DB.get('paymentMethods', DEFAULT_PAYMENT_METHODS),
       budgetPlans:    DB.get('budgetPlans', []),
+      deletedPlans:   DB.get('deletedPlans', {}),
       prefs: Object.fromEntries(PREF_KEYS.map(k => [k, DB.get(k, null)]).filter(([, v]) => v !== null)),
     };
   },
@@ -1183,8 +1184,12 @@ const Cloud = {
     // change on another. The most recently edited copy wins; a setting you've never edited loses to the cloud's.
     const rMods = remote._setMods || Object.fromEntries(SETTING_KEYS.map(k => [k, remote._settingsMod || '']));
     const lMods = this._localMods(), newMods = { ...lMods };
+    if (forceSettings) DB.set('settingsBackup', { at: new Date().toISOString(), vals: Object.fromEntries(SETTING_KEYS.map(k => [k, DB.get(k, null)])) });   // lets you undo a GitHub restore
+    const tombP = { ...(remote.deletedPlans || {}), ...DB.get('deletedPlans', {}) }; DB.set('deletedPlans', tombP);
+    const lp = DB.get('budgetPlans', null);
+    if (lp && lp.some(p => tombP[p.id])) { DB.quiet(() => DB.set('budgetPlans', lp.filter(p => !tombP[p.id]))); settingsPush = true; }
     SETTING_KEYS.forEach(k => {
-      const isPref = PREF_KEYS.includes(k), rv = isPref ? remote.prefs?.[k] : remote[k], lv = DB.get(k, null);
+      const isPref = PREF_KEYS.includes(k), rv = isPref ? remote.prefs?.[k] : (k === 'budgetPlans' ? (remote[k] || []).filter(p => !tombP[p.id]) : remote[k]), lv = DB.get(k, null);
       const rs = rMods[k] || '', ls = lMods[k] || '';
       if (k === 'budgetPlans' && !rv?.length) { if (lv?.length) settingsPush = true; return; }
       if (rv == null) { if (lv != null) settingsPush = true; return; }
@@ -1707,7 +1712,12 @@ const App = {
     }];
   },
 
-  saveBudgetPlans(v) { this._touchSettings(); DB.set('budgetPlans', v); this._scheduleSync(); },
+  saveBudgetPlans(v) {
+    const prev = DB.get('budgetPlans', []) || [], keep = new Set(v.map(p => p.id)), tomb = DB.get('deletedPlans', {});
+    prev.forEach(p => { if (!keep.has(p.id)) tomb[p.id] = new Date().toISOString(); });
+    v.forEach(p => delete tomb[p.id]);
+    DB.set('deletedPlans', tomb); this._touchSettings(); DB.set('budgetPlans', v); this._scheduleSync();
+  },
 
   // Get the active plan (or null for "All")
   activePlan() {
@@ -3925,6 +3935,13 @@ const App = {
             <div style="font-size:12px;color:var(--t2);margin-top:1px;">Fixes charges doubled by syncing or importing</div>
           </div>
         </div>
+        <div class="set-item" id="s-audit" style="cursor:pointer;">
+          <div class="set-icon" style="background:var(--red);">🔎</div>
+          <div style="flex:1;">
+            <div class="set-name">Review Suspicious Charges</div>
+            <div style="font-size:12px;color:var(--t2);margin-top:1px;">Early, repeated or orphaned auto-logged charges</div>
+          </div>
+        </div>
         <div class="set-item" id="s-repair">
           <div class="set-icon" style="background:var(--teal);">🔧</div>
           <div style="flex:1;">
@@ -4011,6 +4028,7 @@ const App = {
 
     document.getElementById('s-repair').onclick = ()=>this._repairDates();
     document.getElementById('s-dedupe').onclick = ()=>this._removeDuplicates();
+    document.getElementById('s-audit').onclick = ()=>this._auditCharges();
     document.getElementById('s-updates').onclick = ()=>this._buildUpdatesSettings();
     document.getElementById('s-restart').onclick = ()=>{
       if(confirm('This will clear ALL data (charges, categories, budgets, recurring) and show the welcome screen. You stay signed in to Cloud Sync.\n\nContinue?')) {
@@ -4141,7 +4159,7 @@ const App = {
   _TX_HEADER: ['Date','Amount','Category','Subcategory','Payee','Note','Payment Method','Budget Plans'],
   _txRow(t) {
     const pm = this.paymentMethods().find(m => m.id === t.payment_method), plans = this.budgetPlans();
-    const pl = (t.budget_ids || []).map(id => plans.find(p => p.id === id)?.name || id).join(' | ');
+    const pl = (t.budget_ids || []).map(id => plans.find(p => p.id === id)?.name).filter(Boolean).join(' | ');
     return [t.date, t.amount, t.category, t.subcategory||'', t.payee||'', t.note||'', pm ? pm.name : (t.payment_method||''), pl];
   },
   // Find a payment method / budget plan by name or id, creating it when the name is new
@@ -4153,7 +4171,8 @@ const App = {
     this.savePaymentMethods([...list, { id, name:k, icon:'💳', color:'#636366' }]); return id;
   },
   _ensurePlan(name) {
-    const k = String(name||'').trim(); if (!k) return null;
+    let k = String(name||'').trim(); if (!k) return null;
+    if (/^plan-\d{10,}$/i.test(k)) { const id = k.toLowerCase(), list0 = this.budgetPlans(); if (!list0.some(p => p.id === id)) this.saveBudgetPlans([...list0, { id, name:'Restored plan', icon:'📋', color:'#007aff', categoryLimits:{}, monthlyLimit:null }]); return id; }
     const list = this.budgetPlans(), hit = list.find(p => p.id === k || p.name.toLowerCase() === k.toLowerCase());
     if (hit) { if (!DB.get('budgetPlans', null)) this.saveBudgetPlans(list); return hit.id; }
     let id = k.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'') || 'plan'; while (list.some(p => p.id === id)) id += '-2';
@@ -4289,6 +4308,60 @@ const App = {
     };
     reader.readAsText(file);
     document.getElementById('csv-file-input').value='';
+  },
+
+  // A checklist sheet: sections of items, some pre-ticked; returns the ticked ids to onDone
+  _pickList(title, note, sections, btn, onDone) {
+    const ov = document.createElement('div'); ov.className = 'quick-add-overlay';
+    const e2 = x => String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    ov.innerHTML = `<div class="quick-add-sheet" style="max-height:90vh;overflow-y:auto;"><div style="font-size:18px;font-weight:800;">${title}</div>
+      <div style="font-size:13px;color:var(--t2);margin:6px 0 10px;line-height:1.5;">${note}</div>
+      ${sections.filter(s => s.items.length).map(s => `<div style="font-size:13px;font-weight:700;margin:12px 0 4px;">${e2(s.h)} <span style="color:var(--t3);font-weight:400;">(${s.items.length})</span></div>${s.items.map(i => `<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:5px 0;border-bottom:.5px solid var(--border);"><input type="checkbox" data-id="${e2(i.id)}" ${i.on?'checked':''} style="margin-top:3px;"><span>${e2(i.label)}</span></label>`).join('')}`).join('') || '<div style="padding:16px;text-align:center;color:var(--t3);">Nothing to show ✓</div>'}
+      <button class="btn-full" id="pl-go" style="margin-top:14px;">${btn}</button><button class="btn-full" id="pl-x" style="background:var(--bg);color:var(--t2);border:1px solid var(--border2);">Close</button></div>`;
+    document.body.appendChild(ov);
+    ov.querySelector('#pl-x').onclick = () => ov.remove();
+    ov.querySelector('#pl-go').onclick = () => { const ids = [...new Set([...ov.querySelectorAll('input:checked')].map(c => c.dataset.id))]; if (!ids.length) { this.toast('Nothing ticked'); return; } ov.remove(); onDone(ids); };
+  },
+  // Finds charges that look wrong, so you can clear them out in one go
+  _auditCharges() {
+    const txs = this.txs(), recs = this.recurring(), byId = Object.fromEntries(recs.map(r => [r.id, r]));
+    const ym = t => (t.date || '').slice(0, 7), lab = t => `${t.date} · ${this._$(t.amount)} · ${t.payee || t.category}${t.subcategory ? ' · ' + t.subcategory : ''}`;
+    const older = (a, b) => (a.createdAt || '').localeCompare(b.createdAt || '') || (a.id < b.id ? -1 : 1);
+    const auto = txs.filter(t => t.recurring_id), used = new Set();
+    const mk = (list, on) => list.filter(t => !used.has(t.id)).map(t => { used.add(t.id); return { id: t.id, label: lab(t), on }; });
+    const pre = auto.filter(t => byId[t.recurring_id]?.startYM && ym(t) < byId[t.recurring_id].startYM);
+    const g1 = {}; auto.forEach(t => (g1[t.recurring_id + '|' + ym(t)] ||= []).push(t));
+    const twice = Object.values(g1).flatMap(g => g.length > 1 ? g.sort(older).slice(1) : []);
+    const g2 = {}; txs.forEach(t => (g2[[ym(t), t.category, t.payee || '', t.amount].join('|')] ||= []).push(t));
+    const look = Object.values(g2).flatMap(g => g.length > 1 ? g.sort(older).slice(1) : []);
+    const orphan = auto.filter(t => !byId[t.recurring_id]);
+    const rest = [...auto].sort((a, b) => a.date < b.date ? -1 : 1).map(t => ({ id: t.id, label: `${byId[t.recurring_id] ? (byId[t.recurring_id].payee || byId[t.recurring_id].category) : 'Deleted recurring'}: ${lab(t)}`, on: false }));
+    const sections = [
+      { h: 'Posted before the recurring charge’s start month', items: mk(pre, true) },
+      { h: 'Auto-logged more than once in the same month', items: mk(twice, true) },
+      { h: 'Same month, payee and amount more than once', items: mk(look, false) },
+      { h: 'Auto-logged, but its recurring charge no longer exists', items: mk(orphan, false) },
+      { h: 'Every auto-logged charge (for checking by eye)', items: rest.filter(i => !used.has(i.id)) },
+    ];
+    this._pickList('Review suspicious charges', 'Ticked items are almost certainly mistakes. Untick any that are real. Tick others you want to remove, then tap Delete. Deleted charges stay deleted on every device.', sections, 'Delete ticked charges', ids => {
+      this.saveTxs(txs.filter(t => !ids.includes(t.id))); this.toast(`Deleted ${ids.length} charge${ids.length > 1 ? 's' : ''} ✓`); this._refreshView();
+    });
+  },
+  // Rebuilds recurring-charge entries from the charges they posted (when the entries themselves went missing)
+  _recoverRecurring() {
+    const have = new Set(this.recurring().map(r => r.id)), g = {};
+    this.txs().filter(t => t.recurring_id && !have.has(t.recurring_id)).forEach(t => (g[t.recurring_id] ||= []).push(t));
+    const FREQ = { 1:'monthly', 2:'bimonthly', 3:'quarterly', 6:'biannual', 12:'annual' }, cands = {};
+    Object.entries(g).forEach(([id, list]) => {
+      list.sort((a, b) => a.date < b.date ? -1 : 1); const last = list[list.length - 1];
+      const months = [...new Set(list.map(t => t.date.slice(0, 7)))], n = months.map(m => { const [y, mo] = m.split('-').map(Number); return y * 12 + mo; });
+      let gap = 99; for (let i = 1; i < n.length; i++) gap = Math.min(gap, n[i] - n[i - 1]);
+      cands[id] = { id, amount: last.amount, category: last.category, subcategory: last.subcategory || '', payee: last.payee || '', note: last.note || '', day: +last.date.slice(8, 10) || 1, freq: FREQ[gap] || 'monthly', startYM: months[0], active: true, _n: list.length };
+    });
+    const items = Object.values(cands).map(c => ({ id: c.id, on: false, label: `${c.payee || c.category} · ${this._$(c.amount)} · day ${c.day} · ${c.freq} · ${c._n} charge${c._n > 1 ? 's' : ''} since ${c.startYM}` }));
+    this._pickList('Recover recurring charges', 'These recurring charges posted charges earlier, but they’re no longer in your list. Tick the ones to bring back. You can adjust each afterwards with ✏️.', [{ h: 'Found from past charges', items }], 'Restore ticked', ids => {
+      this.saveRecurring([...this.recurring(), ...ids.map(id => { const { _n, ...r } = cands[id]; return r; })]); this.toast(`Restored ${ids.length} ✓`); this._buildRecurringManager();
+    });
   },
 
   // Remove duplicate charges: same date, amount, category, subcategory, payee and note.
@@ -4468,6 +4541,7 @@ const App = {
         ${row('gh-import','var(--orange,#ff9500)','📥','Import from Old GitHub Sync','Bring over data from before the Firebase move')}
         ${row('gh-pull','var(--indigo)','⬇️','Pull from Cloud','Replace this device’s data with the cloud copy')}
         ${row('gh-push','var(--teal)','⬆️','Push to Cloud','Replace the cloud copy with this device’s data')}
+        ${DB.get('settingsBackup', null) ? row('ac-undo','var(--t3)','↩️','Undo Last GitHub Restore','Put back the categories, budgets, plans and recurring charges from before ' + new Date(DB.get('settingsBackup').at).toLocaleDateString()) : ''}
         ${row('ac-diag','var(--orange,#ff9500)','🩺','Run Diagnostics','Find out why sync is failing')}
         ${row('gh-guide','var(--green)','📖','How Sync Works','')}
       </div>
@@ -4482,6 +4556,7 @@ const App = {
     const run = async (m, fn) => { status('⏳ ' + m); try { await fn(); } catch (e) { status('❌ ' + Cloud.friendly(e)); } };
     $('ac-back').onclick = () => this._buildSettings();
     $('gh-guide').onclick = () => this._openGuide('sync');
+    if ($('ac-undo')) $('ac-undo').onclick = () => { if (!confirm('Put back your settings from before the last GitHub restore?')) return; run('Restoring…', async () => { const b = DB.get('settingsBackup'); Object.entries(b.vals).forEach(([k, v]) => { if (v !== null) DB.set(k, v); }); DB.set('settingsBackup', null); localStorage.removeItem('settingsBackup'); await Cloud.push(); this.renderView(this.s.view); this._buildGitHubSetup(); this.toast('Settings restored ✓'); }); };
     $('ac-diag').onclick = async () => {
       this.toast('Checking…');
       const r = await Cloud.diagnose(), ov = document.createElement('div'); ov.className = 'quick-add-overlay';
@@ -5991,12 +6066,14 @@ const App = {
       </div>
       <div style="margin:0 16px 12px;background:rgba(0,122,255,.06);border:1px solid rgba(0,122,255,.15);border-radius:var(--r);padding:12px 14px;">
         <div style="font-size:13px;color:var(--t2);line-height:1.5;">Auto-post each month/period on the day you set. 🔁 badges appear on auto-logged entries. Tap ✏️ to change the day or frequency.</div>
+        <button id="rec-recover" style="margin-top:8px;border:none;background:none;color:var(--blue);font-weight:600;font-size:13px;padding:0;">🔎 Recover missing ones from past charges</button>
       </div>
       <div class="group">${rows}</div>
       <div style="height:16px;"></div>
     </div>`;
 
     document.getElementById('rec-back').onclick = () => this._buildSettings();
+    document.getElementById('rec-recover').onclick = () => this._recoverRecurring();
     main.querySelectorAll('[data-action="edit"]').forEach(btn => {
       btn.onclick = () => {
         const r = this.recurring().find(x=>x.id===btn.dataset.rid);
