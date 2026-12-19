@@ -1,4 +1,4 @@
-<!DOCTYPE html> 
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -790,19 +790,19 @@ input,select,textarea{font-family:inherit}
 
 <!-- Splash -->
 <div id="splash">
-  <img src="icons/logo.png" alt="Spendly" style="width:80px;height:80px;border-radius:18px;box-shadow:0 4px 24px rgba(0,0,0,.25);">
+  <img src="icons/logo.png" onerror="this.style.visibility='hidden'" alt="Spendly" style="width:80px;height:80px;border-radius:18px;box-shadow:0 4px 24px rgba(0,0,0,.25);">
   <div class="splash-name">Spendly</div>
   <div class="splash-bar"><div class="splash-bar-fill"></div></div>
 </div>
 
 <!-- Sign-in gate: covers the app until a verified account is signed in -->
-<div id="auth-gate"><div class="ag-box"><div class="ag-logo"><img src="icons/logo.png" alt="" style="width:76px;height:76px;border-radius:18px;"></div><div class="ag-title">Spendly</div><div class="ag-sub">Loading…</div></div></div>
+<div id="auth-gate"><div class="ag-box"><div class="ag-logo"><img src="icons/logo.png" onerror="this.style.visibility='hidden'" alt="" style="width:76px;height:76px;border-radius:18px;"></div><div class="ag-title">Spendly</div><div class="ag-sub">Loading…</div></div></div>
 
 <!-- App -->
 <div id="app" class="hidden">
   <header class="hdr">
     <div class="hdr-logo">
-      <img src="icons/logo_192.png" alt="" style="width:28px;height:28px;border-radius:6px;">
+      <img src="icons/logo_192.png" onerror="this.style.visibility='hidden'" alt="" style="width:28px;height:28px;border-radius:6px;">
       Spendly
     </div>
     <div style="display:flex;align-items:center;gap:8px;">
@@ -810,7 +810,7 @@ input,select,textarea{font-family:inherit}
         <svg id="sync-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M4 4v5h5M15 16v-5h-5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16.5 7.5A6 6 0 0 0 5 5.1M3.5 12.5A6 6 0 0 0 15 14.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span id="sync-dot" style="display:none;position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--green);border:1.5px solid #fff;"></span>
       </button>
-      <button class="hdr-btn" id="hdr-acct-btn" title="Account" style="font-weight:800;font-size:14px;background:var(--blue);color:#fff;">?</button>
+      <button class="hdr-btn" id="hdr-acct-btn" title="Account" style="font-weight:800;font-size:14px;background:var(--blue);color:#fff;">👤</button>
       <button class="hdr-btn" id="hdr-filter-btn">
         <svg viewBox="0 0 20 20" fill="currentColor" width="18" height="18">
           <path fill-rule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm2 4a1 1 0 011-1h8a1 1 0 110 2H6a1 1 0 01-1-1zm3 4a1 1 0 011-1h2a1 1 0 110 2h-2a1 1 0 01-1-1z" clip-rule="evenodd"/>
@@ -1026,7 +1026,8 @@ const Cloud = {
       const prev = DB.get('cloudUid', null);
       if (u && prev && prev !== u.uid) this.clearLocal();   // a different account: never mix their data
       if (u) DB.set('cloudUid', u.uid);
-      App._gate();
+      App._updateSyncDot();
+      try { App._gate(); } catch (e) { console.error('Gate:', e); }
       if (this.creds()) this._start();
       App._updateSyncDot(); if (App._authCb) App._authCb();
     });
@@ -2098,7 +2099,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
     return b('direct','📥', pd?'Pending charges':'Walk me through Pending Charges', pd?'✅ Set up · tap to review the guide':'Auto-log bank &amp; Venmo texts · about 20 min', pd)
          + b('statement','📄', rd?'Reconcile a statement':'Walk me through Reconcile Statement', rd?'✅ Done once · tap to review the guide':'Check a card statement for missing charges · 2 min', rd);
   },
-  _bindWalk(root) { root.querySelectorAll('[data-walk]').forEach(el => el.onclick = () => this._openGuide(el.dataset.walk)); },
+  _bindWalk(root) { if (!root) return; root.querySelectorAll('[data-walk]').forEach(el => el.onclick = () => this._openGuide(el.dataset.walk)); },
   _updatePendingUI() {
     const n = this._pendingCount();
     ['charges-pend-badge'].forEach(id => { const el = document.getElementById(id); if (!el) return; el.textContent = n > 99 ? '99+' : n; el.classList.toggle('visible', n > 0); });
@@ -2587,7 +2588,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
 
   _updateSyncDot() {
     const ab = document.getElementById('hdr-acct-btn'), u = Cloud.user;
-    if (ab) { ab.textContent = ((u?.displayName || u?.email || '?')[0] || '?').toUpperCase(); ab.onclick = () => this._buildGitHubSetup(); }
+    if (ab) { ab.textContent = ((u?.displayName || u?.email || '')[0] || '👤').toUpperCase(); ab.onclick = () => this._buildGitHubSetup(); }
     const dot = document.getElementById('sync-dot');
     if (dot) dot.style.display = Cloud.creds()?.uid ? '' : 'none';
   },
@@ -4616,7 +4617,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
     g.classList.remove('off');
     mode = u ? 'verify' : (mode || this._gateMode || 'signin'); if (mode === 'mfa' && !Cloud._mfa) mode = 'signin'; this._gateMode = mode;
     const esc = x => String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
-    const head = (title, sub) => `<div class="ag-logo"><img src="icons/logo.png" alt="" style="width:76px;height:76px;border-radius:18px;"></div><div class="ag-title">${title}</div><div class="ag-sub">${sub}</div>`;
+    const head = (title, sub) => `<div class="ag-logo"><img src="icons/logo.png" onerror="this.style.visibility='hidden'" alt="" style="width:76px;height:76px;border-radius:18px;"></div><div class="ag-title">${title}</div><div class="ag-sub">${sub}</div>`;
     const body = {
       signin: head('Welcome back', 'Sign in to see your budget on any device.') + `
         <input class="fi" id="ag-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Email">
