@@ -1,5 +1,14 @@
 [
 {
+  "version": "2.12.0",
+  "date": "2026-12-20",
+  "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
+  "notes": [
+    "Safeguards and error checking for payment methods"
+  ]
+},  
+
+{
   "version": "2.11.0",
   "date": "2026-12-19",
   "url": "https://raw.githubusercontent.com/isaac-einstein36/spendly/main/index.html",
