@@ -913,7 +913,7 @@ export default {
 // ============================================================
 
 // ── Version ──────────────────────────────────────────────────
-const CURRENT_VERSION = '2.11.0';
+const CURRENT_VERSION = '2.12.0';
 // Where the in-app feedback form sends email. Put your address between the quotes.
 const FEEDBACK_EMAIL = 'isaacsemail1234@gmail.com';
 
@@ -1012,7 +1012,7 @@ service cloud.firestore {
 `;
 const PREF_KEYS = ['ignorePhrases','directBox','textPatterns','payeeAliases','csvMaps','defaultPaymentMethod','defaultBudgetPlanId','startDate','rolloverEnabled'];
 const SETTING_KEYS = ['cats','budgets','recurring','rollover','paymentMethods','budgetPlans', ...PREF_KEYS];
-const SYNC_KEYS = ['deletedPlans','settingsBackup','setMods','settingsMod','recurSkip',...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
+const SYNC_KEYS = ['deletedMethods','settingsHistory','deletedPlans','settingsBackup','setMods','settingsMod','recurSkip',...PREF_KEYS,'gh_token','gh_gist_id','gh_pending_gist_id','txs','deletedIds','cats','budgets','recurring','rollover','paymentMethods','budgetPlans','pending','pendingDone','pendingOn','settingsMod','lastGhSync','lastReconcile','workerKey','workerKeyMod','cloudUid'];
 const Cloud = {
   user: null, _unsub: [], _remoteDirty: true, _lastSaved: null,
   init() {
@@ -1091,6 +1091,7 @@ const Cloud = {
       paymentMethods: DB.get('paymentMethods', DEFAULT_PAYMENT_METHODS),
       budgetPlans:    DB.get('budgetPlans', []),
       deletedPlans:   DB.get('deletedPlans', {}),
+      deletedMethods: DB.get('deletedMethods', {}),
       prefs: Object.fromEntries(PREF_KEYS.map(k => [k, DB.get(k, null)]).filter(([, v]) => v !== null)),
     };
   },
@@ -1127,6 +1128,7 @@ const Cloud = {
     if (!this.creds()) throw new Error('Not signed in');
     const data = await this._read();
     if (!data) throw new Error('No cloud data yet');
+    this._snapshot('Before pull from cloud');
     if (!this._unpack(data)) throw new Error('Unrecognised data format (wrong version?)');
     DB.set('lastGhSync', new Date().toISOString());
   },
@@ -1135,6 +1137,14 @@ const Cloud = {
   _localMods() {
     const m = DB.get('setMods', null); if (m) return m;
     const g = DB.get('settingsMod', ''); return Object.fromEntries(SETTING_KEYS.filter(k => DB.get(k, null) !== null).map(k => [k, g]));
+  },
+  // Keeps up to 15 distinct copies of your settings so any bad sync or restore can be undone from Account
+  _snapshot(reason) {
+    const vals = Object.fromEntries(SETTING_KEYS.map(k => [k, DB.get(k, null)]));
+    if (SETTING_KEYS.every(k => vals[k] === null)) return;
+    const h = DB.get('settingsHistory', []);
+    if (h[0] && JSON.stringify(h[0].vals) === JSON.stringify(vals)) return;
+    h.unshift({ at: new Date().toISOString(), reason, vals }); DB.set('settingsHistory', h.slice(0, 15));
   },
   _sig(arr) { return JSON.stringify([...arr].sort((x,y)=>x.id<y.id?-1:1)); },
 
@@ -1156,6 +1166,7 @@ const Cloud = {
 
   // Merge a remote copy (cloud, or an old GitHub gist when forceSettings) into this device, then save if needed
   async _merge(remote, forceSettings) {
+    this._snapshot(forceSettings ? 'Before GitHub restore' : 'Before sync');
     // Deletions: union, newest timestamp wins
     const mergedDeleted = { ...(remote.deletedIds || {}) };
     Object.entries(DB.get('deletedIds', {})).forEach(([id, ts]) => { if (!mergedDeleted[id] || ts > mergedDeleted[id]) mergedDeleted[id] = ts; });
@@ -1197,12 +1208,15 @@ const Cloud = {
     const lMods = this._localMods(), newMods = { ...lMods }, boxBefore = DB.get('directBox', null);
     if (forceSettings) DB.set('settingsBackup', { at: new Date().toISOString(), vals: Object.fromEntries(SETTING_KEYS.map(k => [k, DB.get(k, null)])) });   // lets you undo a GitHub restore
     const tombP = { ...(remote.deletedPlans || {}), ...DB.get('deletedPlans', {}) }; DB.set('deletedPlans', tombP);
+    const tombM = { ...(remote.deletedMethods || {}), ...DB.get('deletedMethods', {}) }; DB.set('deletedMethods', tombM);
+    const lm = DB.get('paymentMethods', null);
+    if (lm && lm.some(m => tombM[m.id])) { DB.quiet(() => DB.set('paymentMethods', lm.filter(m => !tombM[m.id]))); settingsPush = true; }
     const lp = DB.get('budgetPlans', null);
     if (lp && lp.some(p => tombP[p.id])) { DB.quiet(() => DB.set('budgetPlans', lp.filter(p => !tombP[p.id]))); settingsPush = true; }
     SETTING_KEYS.forEach(k => {
-      const isPref = PREF_KEYS.includes(k), rv = isPref ? remote.prefs?.[k] : (k === 'budgetPlans' ? (remote[k] || []).filter(p => !tombP[p.id]) : remote[k]), lv = DB.get(k, null);
+      const isPref = PREF_KEYS.includes(k), rv = isPref ? remote.prefs?.[k] : (k === 'budgetPlans' ? (remote[k] || []).filter(p => !tombP[p.id]) : k === 'paymentMethods' ? (remote[k] || []).filter(m => !tombM[m.id]) : remote[k]), lv = DB.get(k, null);
       const rs = rMods[k] || '', ls = lMods[k] || '';
-      if (k === 'budgetPlans' && !rv?.length) { if (lv?.length) settingsPush = true; return; }
+      if ((k === 'budgetPlans' || k === 'paymentMethods') && !rv?.length) { if (lv?.length) settingsPush = true; return; }
       if (rv == null) { if (lv != null) settingsPush = true; return; }
       if (lv != null && JSON.stringify(rv) === JSON.stringify(lv)) { newMods[k] = rs > ls ? rs : ls; return; }
       const takeRemote = lv == null || forceSettings || rs > ls || (rs === ls && !ls) || false;
@@ -1769,7 +1783,23 @@ const App = {
     DB.set('txs', v);       this._scheduleSync(); this._triggerUpdateCheck(); },
   saveRecurring(v) { this._touchSettings(); DB.set('recurring', v); this._scheduleSync(); },
   paymentMethods() { return DB.get('paymentMethods', DEFAULT_PAYMENT_METHODS); },
-  savePaymentMethods(v) { this._touchSettings(); DB.set('paymentMethods', v); this._scheduleSync(); },
+  savePaymentMethods(v) {
+    const prev = DB.get('paymentMethods', null) || [], keep = new Set(v.map(m => m.id)), tomb = DB.get('deletedMethods', {});
+    prev.forEach(m => { if (!keep.has(m.id)) tomb[m.id] = new Date().toISOString(); });
+    v.forEach(m => delete tomb[m.id]);
+    DB.set('deletedMethods', tomb); this._touchSettings(); DB.set('paymentMethods', v); this._scheduleSync();
+  },
+  // Charges can point at a payment method the list no longer has (list lost in a sync). Bring it back, named from its id.
+  _healMethods() {
+    const list = this.paymentMethods(), known = new Set(list.map(m => m.id)), tomb = DB.get('deletedMethods', {});
+    const txs = this.txs(), missing = [...new Set(txs.map(x => x.payment_method).filter(id => id && !known.has(id) && !tomb[id]))];
+    if (!missing.length) return 0;
+    const nice = id => id.replace(/-?\d{10,}$/, '').replace(/[-_]+/g, ' ').trim().replace(/\b\w/g, c => c.toUpperCase()) || id;
+    const out = [...list], map = {};
+    missing.forEach(id => { const nm = nice(id), hit = out.find(m => m.name.toLowerCase() === nm.toLowerCase()); if (hit) map[id] = hit.id; else out.push({ id, name: nm, icon: '💳', color: '#636366' }); });
+    if (Object.keys(map).length) { txs.forEach(x => { if (map[x.payment_method]) x.payment_method = map[x.payment_method]; }); this.saveTxs(txs); }
+    this.savePaymentMethods(out); this.toast(`Restored ${missing.length} payment method${missing.length === 1 ? '' : 's'} from your charges`); return missing.length;
+  },
 
   // Check for updates (debounced — at most once per session after first check)
   _updateCheckDone: false,
@@ -1908,6 +1938,22 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
   _zoomImg(src) {
     const z = document.createElement('div'); z.className = 'g-zoom'; z.innerHTML = `<img src="${src}" alt="Screenshot">`;
     z.onclick = () => z.remove(); document.body.appendChild(z);
+  },
+  // Restore every setting (categories, budgets, plans, payment methods, recurring…) from an earlier copy
+  _openSettingsHistory() {
+    const h = DB.get('settingsHistory', []), ov = document.createElement('div'); ov.className = 'quick-add-overlay';
+    const n = (v, k) => Array.isArray(v?.[k]) ? v[k].length : 0, d = x => new Date(x).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    ov.innerHTML = `<div class="quick-add-sheet" style="max-height:88vh;overflow-y:auto;"><div style="font-size:18px;font-weight:800;">Settings backups</div>
+      <div style="font-size:13px;color:var(--t2);margin:6px 0 10px;line-height:1.5;">Spendly keeps recent copies of your categories, budgets, plans, payment methods and recurring charges. Restoring one replaces the current settings. Your charges aren’t touched.</div>
+      ${h.map((s, i) => `<div style="background:var(--bg);border-radius:12px;padding:10px 12px;margin-bottom:8px;"><div style="font-size:13px;font-weight:700;">${d(s.at)} · ${s.reason}</div><div style="font-size:12px;color:var(--t2);margin:2px 0 8px;">${n(s.vals,'paymentMethods')} payment methods · ${n(s.vals,'cats')} categories · ${n(s.vals,'budgetPlans')} plans · ${n(s.vals,'recurring')} recurring</div><button class="sh-restore" data-i="${i}" style="border:none;background:var(--blue);color:#fff;border-radius:10px;padding:7px 14px;font-weight:700;font-size:13px;">Restore this</button></div>`).join('') || '<div style="padding:16px;text-align:center;color:var(--t3);">No backups yet</div>'}
+      <button class="btn-full" id="sh-x" style="background:var(--bg);color:var(--t2);border:1px solid var(--border2);">Close</button></div>`;
+    document.body.appendChild(ov);
+    ov.querySelector('#sh-x').onclick = () => ov.remove();
+    ov.querySelectorAll('.sh-restore').forEach(b => b.onclick = async () => {
+      const s = h[+b.dataset.i]; if (!confirm(`Restore your settings from ${d(s.at)}? The current settings are kept as a backup too.`)) return;
+      Cloud._snapshot('Before restoring a backup'); Object.entries(s.vals).forEach(([k, v]) => { if (v !== null) DB.set(k, v); });
+      ov.remove(); this.toast('Settings restored ✓'); this._scheduleSync(); this.renderView(this.s.view); if (document.getElementById('acct-screen')) this._buildGitHubSetup();
+    });
   },
   _setupCardVisible() { if (DB.get('settingsSetupHidden', false)) return false; const d = DB.get('guidesDone', {}); return !['sync','direct','statement'].every(k => d[k]); },
   _openGuide(startId) {
@@ -2398,6 +2444,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
         }
       }
       this._stampRecurring();
+      try { this._healMethods(); } catch (e) { console.warn('Heal:', e.message); }
       const note = DB.get('pendingUpdateNote', null);
       if (note) { setTimeout(() => this.toast('🎉 ' + note, 'ok'), 800); DB.set('pendingUpdateNote', null); }
       Updates.check().then(result => { if (result) Updates.showBanner(result.latest, result.releases); });
@@ -2540,6 +2587,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
     try {
       const r = await Cloud.sync(!!force || this._dirty);
       this._dirty = false;
+      try { if (this._healMethods()) this._scheduleSync(); } catch (e) { console.warn('Heal:', e.message); }
       this._setSyncState('ok');
       if (r.changed) this._pendingRefresh = true;
     } catch(e) {
@@ -4704,6 +4752,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
         ${row('gh-pull','var(--indigo)','⬇️','Pull from Cloud','Replace this device’s data with the cloud copy')}
         ${row('gh-push','var(--teal)','⬆️','Push to Cloud','Replace the cloud copy with this device’s data')}
         ${DB.get('settingsBackup', null) ? row('ac-undo','var(--t3)','↩️','Undo Last GitHub Restore','Put back the categories, budgets, plans and recurring charges from before ' + new Date(DB.get('settingsBackup').at).toLocaleDateString()) : ''}
+        ${row('ac-hist','var(--indigo)','🗂️','Restore Settings Backup','Undo a bad sync or restore: ' + ((DB.get('settingsHistory', []) || []).length) + ' copies kept')}
         ${row('ac-diag','var(--orange,#ff9500)','🩺','Run Diagnostics','Find out why sync is failing')}
         ${row('gh-guide','var(--green)','📖','How Sync Works','')}
       </div>
@@ -4719,6 +4768,7 @@ How to read it: <code>text</code> is the key Spendly looks for, and its value is
     $('ac-back').onclick = () => this._buildSettings();
     $('gh-guide').onclick = () => this._openGuide('sync');
     if ($('ac-undo')) $('ac-undo').onclick = () => { if (!confirm('Put back your settings from before the last GitHub restore?')) return; run('Restoring…', async () => { const b = DB.get('settingsBackup'); Object.entries(b.vals).forEach(([k, v]) => { if (v !== null) DB.set(k, v); }); DB.set('settingsBackup', null); localStorage.removeItem('settingsBackup'); await Cloud.push(); this.renderView(this.s.view); this._buildGitHubSetup(); this.toast('Settings restored ✓'); }); };
+    $('ac-hist').onclick = () => this._openSettingsHistory();
     $('ac-diag').onclick = async () => {
       this.toast('Checking…');
       const r = await Cloud.diagnose(), ov = document.createElement('div'); ov.className = 'quick-add-overlay';
